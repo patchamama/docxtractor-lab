@@ -1,0 +1,2 @@
+# Sample PDFs are plain ASCII; line-ending conversion would corrupt their offsets.
+*.pdf binary
