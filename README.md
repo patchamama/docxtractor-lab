@@ -36,6 +36,7 @@ A local test bench for **ELO DocXtractor 6** and the **ELO Textreader**. Send in
 - [Known limitations and roadmap](#known-limitations-and-roadmap)
 - [Project layout](#project-layout)
 - [Further documentation](#further-documentation)
+- [FAQ](#faq)
 
 ## What it does
 
@@ -403,5 +404,182 @@ test/             Unit tests
 ## Further documentation
 
 Detailed analysis, including what each statement is based on: [English](docs/docxtractor.en.md) · [Español](docs/docxtractor.es.md) · [Deutsch](docs/docxtractor.de.md).
+
+## FAQ
+
+Based on one installation (DocXtractor 6.0, ELO Indexserver 25). Each answer states its basis: **tested** (run by us), **code** (read in installed scripts or configuration), **manual** or **community** (not verified by us).
+
+### DocXtractor and Textreader
+
+**What is the difference between DocXtractor and the Textreader?**
+
+| | DocXtractor | ELO Textreader |
+|---|---|---|
+| Purpose | Understand a document: classify and extract fields | Produce the full text for search |
+| Result | Fields, tables, position, verification state | Plain text |
+| Starts | Only when a document reaches one of its intake channels | When ELO processes a document for full text (tested with PDF) |
+| Master data | Matches vendors, recipients, orders | None |
+| Human step | Verifier for uncertain fields | None |
+| License | Own license; the demo used here limits pages per day | Part of the ELO installation |
+
+On the analysed system the Textreader logs show the ABBYY FineReader engine, and the DocXtractor license lists OmniPage OCR (**tested**, **code**). They are separate OCR paths.
+
+**Does the Textreader know what an invoice number is?** No. It returns text. Any field logic would be yours.
+
+**Does DocXtractor use the Textreader's text?** We found nothing showing that it does. In our Exchange tests DocXtractor ran its own analysis on the file (**tested**).
+
+**Which one should I use?**
+
+```mermaid
+flowchart TD
+  A{"What do you need?"} --> B["Only the text of a document"] --> C["Textreader"]
+  A --> D["Invoice fields"] --> E{"Where is the document?"}
+  E --> F["Already in ELO"] --> G["IX Importer: form + DX_STATUS<br/>or ELO Flows"]
+  E --> H["A file outside ELO"] --> I["Exchange directory:<br/>import.xml + trigger"]
+```
+
+### Starting the processing from ELO
+
+**How can processing be started from ELO?**
+
+| Way | How it works | Basis |
+|---|---|---|
+| Ribbon entry, "Beleg ablegen" (ELO for DATEV) or "Rechnung ablegen" (ELO Invoice) | Creates the container with its form and starts the base workflow. These are client scripts | community |
+| Workflow node that sets `DX_STATUS = Start` | The IX Importer then picks the object up | code |
+| Workflow node with the direct rule `sol.connector_dx.Export` | ELO writes stack folder, `import.xml` and trigger into the Exchange directory | code, [community](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(198540A4-52AF-5244-90F2-E16D31065F7F)>) |
+| ELO Flows | The DocXtractor importer asks a flow for pending documents | code |
+| Default workflow assigned to a storage form | The workflow starts when a document is filed with that form | manual; not checked on our system |
+| Own client script button | Writes the Exchange files from the client | community |
+
+**Is there a ribbon button defined in the repository that sends to DocXtractor?** Among the buttons stored as `Action definition` we found none that does. Buttons defined by client scripts are not detected by the **Workflows** tab (**tested**).
+
+**If I create the folder and set `DX_STATUS = Start` myself, does the whole ELO process run?** No. DocXtractor processes it, but the ELO business workflow is not started (**tested** through the API; no workflow was started by the app).
+
+**My workflow stays at "DocXtractor response". Why?** That node waits until `*_DATACOLLECTION` equals `DocXtractor` (**code**). Check, in this order: is `CoordinatorKernel` running, did the importer take the document, is the document waiting in the Verifier, did the export fail.
+
+**Which workflows send contracts or other documents to DocXtractor?** In the 346 templates scanned, only the invoice solutions referenced DocXtractor (**tested**).
+
+### Ways to call them
+
+**Is there a REST API to send an invoice to DocXtractor and get the answer back?** We found no such API in the analysed installation. Intake works through channels. DocXtractor as a Service uses HTTPS according to the ELO course material; we did not examine it.
+
+| Way | Target | You send | You get back | Status here |
+|---|---|---|---|---|
+| Files on disk | DocXtractor | Folder, `import.xml`, trigger | `export.xml` after verification | Intake tested; `export.xml` not observed |
+| ELO Indexserver REST | DocXtractor through IX Importer | Objects and `DX_STATUS` | Metadata in ELO | Tested (Invoice4Datev) |
+| ELO Flows | DocXtractor | A document the flow selects | JSON posted to a flow | Code only |
+| E-mail or watched folder | DocXtractor (`Mailroom`) | Mail or file | Depends on export | Not tested |
+| HTTP on ports 6060 / 6061 | ERP Datatransfer | **Master data, not invoices** | Status | Only the 401 answer tested |
+| Archive in ELO, read full text | Textreader | A document | Text | Tested with PDF |
+| `processOcr` (Indexserver) | ELO OCR | Image data or object ID | Result stream | Call accepted; stream was empty over REST for us |
+
+**How do I send an invoice by writing files?**
+
+```powershell
+# Run on the DocXtractor host. Adjust the three values.
+$exchange = 'C:\DocXtractorII_6\Invoice\Exchange'
+$source   = 'C:\Temp\invoice.pdf'
+$id       = 'MANUAL_' + (Get-Date -Format 'yyyyMMddHHmmssfff')
+
+New-Item -ItemType Directory -Path "$exchange\$id" | Out-Null
+Copy-Item $source "$exchange\$id\0000.pdf"
+$xml = @"
+<?xml version="1.0" encoding="UTF-8"?>
+<STACK Category="Invoice" LocationType="File" Priority="5" StackID="$id" SubSystem="Invoice">
+  <IMAGE DocID="0" ImageID="0" LocationID="0000.pdf"/>
+</STACK>
+"@
+[IO.File]::WriteAllText("$exchange\$id\import.xml", $xml, (New-Object Text.UTF8Encoding $false))
+
+# The trigger goes last, so the importer never sees an incomplete stack.
+New-Item -ItemType File -Path "$exchange\$id.sf_import_start" | Out-Null
+```
+
+The subsystem must have the Standard XML Import enabled. Without it the trigger is simply never consumed (**tested**).
+
+**How do I query ELO with curl?**
+
+```bash
+# ELO_USER and ELO_PASSWORD come from your shell; never write them into scripts.
+IX="http://<vm-ip>:9090/ix-<repository>/rest/IXServicePortIF"
+
+# Objects with the DATEV form
+curl -u "$ELO_USER:$ELO_PASSWORD" -H "Content-Type: application/json" -X POST "$IX/findFirstSords" \
+  -d '{"findInfo":{"findByIndex":{"maskId":"Beleg"}},"max":5,"sordZ":{"bset":"72057594037927935"}}'
+
+# Metadata and DX_STATUS of one object
+curl -u "$ELO_USER:$ELO_PASSWORD" -H "Content-Type: application/json" -X POST "$IX/checkoutSord" \
+  -d '{"objId":"<id>","editInfoZ":{"bset":"0","sordZ":{"bset":"72057594037927935"}},"lockZ":{"bset":"0"}}'
+```
+
+Sending through ELO needs several calls: create container, upload the document (**raw bytes**, not `multipart`), set the map value, then set `DX_STATUS`. The **ELO / DATEV** tab shows every call as `curl`.
+
+**Why is my trigger file not consumed?** Typical causes: the smartBlock is missing; a Custom script replaces the importer; the license does not include XML import; the component is not running. Set the component log to `DetailTS` to see what it does.
+
+**Why do I get no result file although the import finished?** `export.xml` is written only after analysis **and** verification. A stack with uncertain fields waits.
+
+**Can I send XML or ZUGFeRD invoices?** On our system plain XML through the Exchange directory failed with `COM17811`, and one ZUGFeRD test was classified `Invoice/Reject_eInvoice` (**tested**, one run each). Other configurations may behave differently.
+
+**How are license pages counted?** The demo license here limits pages per day. For ELO for DATEV (Accounting 1.4), a [community post](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(9E3C1539-CDCD-DA7D-3D5B-B8FC73104365)>) explains that every page the Analyser may search counts, not only pages where it finds data.
+
+### Learning
+
+**Does DocXtractor learn from new invoices?** It has learning mechanisms. We could **not** verify what the analysed installation had learned.
+
+**What makes it learn?** According to the manual, the LearnModule uses documents **corrected or verified** before export. Sending an invoice and reading the result teaches nothing.
+
+```text
+send -> analyse -> verify or correct -> LearnModule -> samples -> rules -> next analysis
+```
+
+**Where is the learned data?** In `SF_LEARN_SAMPLES` and `SF_LEARN_RULES` of the Matching database (**manual**). We had no read access to those databases.
+
+**Is it per vendor?** On `Invoice`, the learning key is the vendor number `VE_VENDOR_NO` (**manual**).
+
+**Can learning be switched off?** The setting `LearnMode` has four values: 0 off, 1 learn and apply, 2 learn only, 3 apply only (**code**).
+
+**Does DocXtractor create new vendors by itself?** We found no evidence of that. Vendors come from master data imported from the leading system; unknown or one-time vendors have a CPD handling (**code**, **manual**). Learning is not the same as creating a vendor.
+
+**What happens with an unknown vendor or recipient?** The invoice is not rejected. In our test, number and amounts were read, vendor and recipient stayed empty and unverified, and nothing was exported after 60 seconds (**tested**).
+
+**Can I trust the vendor data returned?** Check it. We saw a returned IBAN that differed from the printed one, and a credit note assigned to a different existing vendor (**tested**).
+
+**How can I prove that it learned?** Send a new invoice, correct and confirm it in the Verifier, look for new rows in both tables, then send another invoice of the same vendor and compare.
+
+### ELO for DATEV
+
+**How is DocXtractor connected to ELO for DATEV?** Through the **IX Importer**: the subsystem `Invoice4Datev` searches the Indexserver for the form `Beleg` with `DX_STATUS = Start` (**tested**).
+
+**What does the document need?**
+
+1. A **container** (folder) with the form `Beleg`.
+2. Inside it, the PDF or TIFF with a form listed in `ActiveDocuments` (`Freie Eingabe` or `Basic Entry`).
+3. The map value `ACCOUNTING_DATEV_DOCTYPE` = `INCOMING` or `OUTGOING`.
+4. `DX_STATUS = Start`, set **last**.
+
+These values come from the configuration of one system. Check yours.
+
+**What do the status values mean?**
+
+| `DX_STATUS` | Meaning |
+|---|---|
+| `Start` | Waiting for the importer |
+| `wird importiert` | Import started (configured default; we did not observe it) |
+| `in DX Verarbeitung` | DocXtractor has the document |
+| `Done` | DocXtractor wrote its metadata |
+| `Dokument kann nicht importiert werden` | Import failed; read the importer log |
+| `SKIPPED` | The workflow decided not to use DocXtractor |
+
+**What did the workflow do before sending?** The analysis workflow checks that DocXtractor applies to the document type and file extension, then extracts company and business partner through DATEV Connect, then sets `DX_STATUS = Start` (**code**).
+
+**Which data comes back?** Metadata such as `ACCOUNTING_NUMBER`, `ACCOUNTING_DATE`, `ACCOUNTING_NET_AMOUNT`, `ACCOUNTING_TOTAL_AMOUNT`, `ACCOUNTING_CURRENCY_CODE` and `DX_DOC_CLASS` (**tested**). It does not return per-field positions through this channel.
+
+**Why is the vendor empty in DATEV?** It probably depends on the vendor master data synchronised from DATEV. We did not verify the database content.
+
+**How does learning work with DATEV?** The workflow `FormalCheck` creates a learning file and sets `DX_STATUS = DONE` (**code**). A [community post](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(3F5DB89E-10AB-EB9B-946A-CB49EE1F0D53)>) describes a case where `Done` was set before the formal check and affected learning files.
+
+**Can invoices be imported automatically, without the ribbon button?** The IX Importer needs the container structure above. A [community discussion](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(67A13398-2317-1C8E-EA36-E010823EF2D7)>) covers doing it with an automation rule: what the button sets has to be reproduced by that rule.
+
+---
 
 ELO and DocXtractor are products of their respective owners. This is an independent test tool and is not an official ELO or Insiders product.

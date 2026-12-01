@@ -36,6 +36,7 @@ Banco de pruebas local para **ELO DocXtractor 6** y el **ELO Textreader**. Enví
 - [Limitaciones y lo que falta](#limitaciones-y-lo-que-falta)
 - [Estructura del proyecto](#estructura-del-proyecto)
 - [Más documentación](#más-documentación)
+- [Preguntas frecuentes](#preguntas-frecuentes)
 
 ## Qué hace
 
@@ -403,5 +404,182 @@ test/             Unit tests
 ## Más documentación
 
 Análisis detallado, con la fuente de cada afirmación: [English](docs/docxtractor.en.md) · [Español](docs/docxtractor.es.md) · [Deutsch](docs/docxtractor.de.md).
+
+## Preguntas frecuentes
+
+Basadas en una sola instalación (DocXtractor 6.0, ELO Indexserver 25). Cada respuesta indica su fuente: **probado** (lo ejecutamos), **código** (leído en scripts o configuración instalados), **manual** o **comunidad** (no verificado por nosotros).
+
+### DocXtractor y Textreader
+
+**¿En qué se diferencian DocXtractor y el Textreader?**
+
+| | DocXtractor | ELO Textreader |
+|---|---|---|
+| Objetivo | Entender el documento: clasificar y extraer campos | Generar el texto completo para la búsqueda |
+| Resultado | Campos, tablas, posición, estado de verificación | Texto plano |
+| Se activa | Solo cuando un documento llega a uno de sus canales de entrada | Cuando ELO procesa un documento para texto completo (probado con PDF) |
+| Datos maestros | Cruza creditores, receptores y pedidos | Ninguno |
+| Paso humano | Verifier para campos dudosos | Ninguno |
+| Licencia | Propia; la demo usada limita las páginas por día | Parte de la instalación de ELO |
+
+En el sistema analizado, los logs del Textreader muestran el motor ABBYY FineReader y la licencia de DocXtractor incluye OCR OmniPage (**probado**, **código**). Son dos caminos de OCR distintos.
+
+**¿El Textreader sabe qué es un número de factura?** No. Devuelve texto. La lógica de campos tendrías que ponerla tú.
+
+**¿DocXtractor usa el texto del Textreader?** No encontramos nada que lo indique. En las pruebas por Exchange, DocXtractor hizo su propio análisis del archivo (**probado**).
+
+**¿Cuál debo usar?**
+
+```mermaid
+flowchart TD
+  A{"¿Qué necesitas?"} --> B["Solo el texto de un documento"] --> C["Textreader"]
+  A --> D["Campos de factura"] --> E{"¿Dónde está el documento?"}
+  E --> F["Ya está en ELO"] --> G["IX Importer: máscara + DX_STATUS<br/>o ELO Flows"]
+  E --> H["Un archivo fuera de ELO"] --> I["Carpeta Exchange:<br/>import.xml + trigger"]
+```
+
+### Iniciar el proceso desde ELO
+
+**¿Cómo se puede iniciar desde ELO?**
+
+| Forma | Cómo funciona | Fuente |
+|---|---|---|
+| Entrada de la cinta, "Beleg ablegen" (ELO for DATEV) o "Rechnung ablegen" (ELO Invoice) | Crea el contenedor con su máscara y arranca el workflow base. Son scripts de cliente | comunidad |
+| Nodo de workflow que pone `DX_STATUS = Start` | Después el IX Importer toma el objeto | código |
+| Nodo de workflow con la regla directa `sol.connector_dx.Export` | ELO escribe carpeta del lote, `import.xml` y trigger en Exchange | código, [comunidad](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(198540A4-52AF-5244-90F2-E16D31065F7F)>) |
+| ELO Flows | El Importer de DocXtractor pide a un flow los documentos pendientes | código |
+| Workflow estándar asignado a una máscara | Arranca al archivar un documento con esa máscara | manual; no comprobado en nuestro sistema |
+| Botón propio con script de cliente | Escribe los archivos de Exchange desde el cliente | comunidad |
+
+**¿Hay un botón definido en el repositorio que envíe a DocXtractor?** Entre los guardados como `Action definition` no encontramos ninguno que lo haga. La pestaña **Workflows** no detecta botones definidos con scripts de cliente (**probado**).
+
+**Si creo la carpeta y pongo `DX_STATUS = Start` yo mismo, ¿corre todo el proceso de ELO?** No. DocXtractor lo procesa, pero el workflow de negocio de ELO no arranca (**probado** por API; la app no inició ningún workflow).
+
+**Mi workflow se queda en "DocXtractor response". ¿Por qué?** Ese nodo espera a que `*_DATACOLLECTION` valga `DocXtractor` (**código**). Revisa en este orden: si `CoordinatorKernel` está en ejecución, si el Importer tomó el documento, si está esperando en el Verifier y si falló la exportación.
+
+**¿Qué workflows envían contratos u otros documentos a DocXtractor?** En las 346 plantillas analizadas, solo las soluciones de facturas hacían referencia a DocXtractor (**probado**).
+
+### Formas de llamarlos
+
+**¿Hay una API REST para enviar una factura a DocXtractor y recibir la respuesta?** No encontramos ninguna en la instalación analizada. La entrada funciona por canales. Según el material del curso de ELO, DocXtractor as a Service usa HTTPS; no lo examinamos.
+
+| Forma | Destino | Qué envías | Qué recibes | Estado aquí |
+|---|---|---|---|---|
+| Archivos en disco | DocXtractor | Carpeta, `import.xml`, trigger | `export.xml` tras verificar | Entrada probada; `export.xml` no observado |
+| REST del Indexserver | DocXtractor mediante IX Importer | Objetos y `DX_STATUS` | Metadatos en ELO | Probado (Invoice4Datev) |
+| ELO Flows | DocXtractor | Un documento que el flow selecciona | JSON enviado a un flow | Solo código |
+| Correo o carpeta vigilada | DocXtractor (`Mailroom`) | Correo o archivo | Según la exportación | No probado |
+| HTTP en puertos 6060 / 6061 | ERP Datatransfer | **Datos maestros, no facturas** | Estado | Solo probada la respuesta 401 |
+| Archivar en ELO y leer el texto completo | Textreader | Un documento | Texto | Probado con PDF |
+| `processOcr` (Indexserver) | OCR de ELO | Imagen o ID de objeto | Stream de resultado | Aceptó la llamada; el stream nos llegó vacío por REST |
+
+**¿Cómo envío una factura escribiendo archivos?**
+
+```powershell
+# Run on the DocXtractor host. Adjust the three values.
+$exchange = 'C:\DocXtractorII_6\Invoice\Exchange'
+$source   = 'C:\Temp\invoice.pdf'
+$id       = 'MANUAL_' + (Get-Date -Format 'yyyyMMddHHmmssfff')
+
+New-Item -ItemType Directory -Path "$exchange\$id" | Out-Null
+Copy-Item $source "$exchange\$id\0000.pdf"
+$xml = @"
+<?xml version="1.0" encoding="UTF-8"?>
+<STACK Category="Invoice" LocationType="File" Priority="5" StackID="$id" SubSystem="Invoice">
+  <IMAGE DocID="0" ImageID="0" LocationID="0000.pdf"/>
+</STACK>
+"@
+[IO.File]::WriteAllText("$exchange\$id\import.xml", $xml, (New-Object Text.UTF8Encoding $false))
+
+# The trigger goes last, so the importer never sees an incomplete stack.
+New-Item -ItemType File -Path "$exchange\$id.sf_import_start" | Out-Null
+```
+
+El mandante debe tener activo el Standard XML Import. Sin él, el trigger simplemente nunca se consume (**probado**).
+
+**¿Cómo consulto ELO con curl?**
+
+```bash
+# ELO_USER and ELO_PASSWORD come from your shell; never write them into scripts.
+IX="http://<vm-ip>:9090/ix-<repository>/rest/IXServicePortIF"
+
+# Objects with the DATEV form
+curl -u "$ELO_USER:$ELO_PASSWORD" -H "Content-Type: application/json" -X POST "$IX/findFirstSords" \
+  -d '{"findInfo":{"findByIndex":{"maskId":"Beleg"}},"max":5,"sordZ":{"bset":"72057594037927935"}}'
+
+# Metadata and DX_STATUS of one object
+curl -u "$ELO_USER:$ELO_PASSWORD" -H "Content-Type: application/json" -X POST "$IX/checkoutSord" \
+  -d '{"objId":"<id>","editInfoZ":{"bset":"0","sordZ":{"bset":"72057594037927935"}},"lockZ":{"bset":"0"}}'
+```
+
+Enviar por ELO requiere varias llamadas: crear el contenedor, subir el documento (**bytes crudos**, no `multipart`), poner el valor de map y después `DX_STATUS`. La pestaña **ELO / DATEV** muestra cada llamada como `curl`.
+
+**¿Por qué no se consume mi archivo trigger?** Causas típicas: falta el smartBlock; un script Custom reemplaza el importador; la licencia no incluye importación XML; el componente no está en ejecución. Pon el log del componente en `DetailTS` para ver qué hace.
+
+**La importación terminó, ¿por qué no hay archivo de resultado?** `export.xml` se escribe solo después del análisis **y** de la verificación. Un lote con campos dudosos queda esperando.
+
+**¿Puedo enviar facturas XML o ZUGFeRD?** En nuestro sistema, un XML puro por Exchange falló con `COM17811` y una prueba ZUGFeRD quedó como `Invoice/Reject_eInvoice` (**probado**, una ejecución cada una). Con otra configuración puede ser distinto.
+
+**¿Cómo se cuentan las páginas de licencia?** La licencia demo usada limita las páginas por día. Para ELO for DATEV (Accounting 1.4), una [publicación de la comunidad](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(9E3C1539-CDCD-DA7D-3D5B-B8FC73104365)>) explica que cuenta cada página en la que el Analyser puede buscar, no solo aquellas donde encuentra datos.
+
+### Aprendizaje
+
+**¿DocXtractor aprende de facturas nuevas?** Tiene mecanismos de aprendizaje. **No** pudimos verificar qué había aprendido la instalación analizada.
+
+**¿Qué hace que aprenda?** Según el manual, el LearnModule usa documentos **corregidos o verificados** antes de exportar. Enviar una factura y leer el resultado no le enseña nada.
+
+```text
+send -> analyse -> verify or correct -> LearnModule -> samples -> rules -> next analysis
+```
+
+**¿Dónde queda lo aprendido?** En `SF_LEARN_SAMPLES` y `SF_LEARN_RULES` de la base Matching (**manual**). No tuvimos acceso de lectura a esas bases.
+
+**¿Es por creditor?** En `Invoice`, la clave de aprendizaje es el número de creditor `VE_VENDOR_NO` (**manual**).
+
+**¿Se puede desactivar?** La opción `LearnMode` tiene cuatro valores: 0 apagado, 1 aprende y aplica, 2 solo aprende, 3 solo aplica (**código**).
+
+**¿DocXtractor crea creditores nuevos solo?** No encontramos evidencia de ello. Los creditores llegan como datos maestros importados del sistema principal; para los desconocidos u ocasionales existe el tratamiento CPD (**código**, **manual**). Aprender no es lo mismo que dar de alta un creditor.
+
+**¿Qué pasa con un creditor o destinatario desconocido?** La factura no se rechaza. En nuestra prueba se leyeron número e importes, emisor y destinatario quedaron vacíos y sin verificar, y a los 60 segundos no se había exportado nada (**probado**).
+
+**¿Puedo confiar en los datos del creditor devueltos?** Revísalos. Vimos un IBAN distinto del impreso y una nota de crédito asignada a otro creditor existente (**probado**).
+
+**¿Cómo demuestro que aprendió?** Envía una factura nueva, corrígela y confírmala en el Verifier, busca filas nuevas en ambas tablas, envía otra factura del mismo creditor y compara.
+
+### ELO for DATEV
+
+**¿Cómo se conecta DocXtractor con ELO for DATEV?** Mediante el **IX Importer**: el mandante `Invoice4Datev` busca en el Indexserver la máscara `Beleg` con `DX_STATUS = Start` (**probado**).
+
+**¿Qué necesita el documento?**
+
+1. Un **contenedor** (carpeta) con la máscara `Beleg`.
+2. Dentro, el PDF o TIFF con una máscara incluida en `ActiveDocuments` (`Freie Eingabe` o `Basic Entry`).
+3. El valor de map `ACCOUNTING_DATEV_DOCTYPE` = `INCOMING` u `OUTGOING`.
+4. `DX_STATUS = Start`, puesto **al final**.
+
+Estos valores vienen de la configuración de un sistema. Comprueba los tuyos.
+
+**¿Qué significan los estados?**
+
+| `DX_STATUS` | Significado |
+|---|---|
+| `Start` | Esperando al Importer |
+| `wird importiert` | Importación iniciada (valor configurado por defecto; no lo observamos) |
+| `in DX Verarbeitung` | DocXtractor tiene el documento |
+| `Done` | DocXtractor escribió sus metadatos |
+| `Dokument kann nicht importiert werden` | Falló la importación; revisa el log del Importer |
+| `SKIPPED` | El workflow decidió no usar DocXtractor |
+
+**¿Qué hace el workflow antes de enviar?** El workflow de análisis comprueba que DocXtractor aplique según el tipo de documento y la extensión, extrae sociedad y socio comercial mediante DATEV Connect y pone `DX_STATUS = Start` (**código**).
+
+**¿Qué datos devuelve?** Metadatos como `ACCOUNTING_NUMBER`, `ACCOUNTING_DATE`, `ACCOUNTING_NET_AMOUNT`, `ACCOUNTING_TOTAL_AMOUNT`, `ACCOUNTING_CURRENCY_CODE` y `DX_DOC_CLASS` (**probado**). Por este canal no devuelve la posición de cada campo.
+
+**¿Por qué el creditor queda vacío en DATEV?** Probablemente depende de los datos maestros de creditores sincronizados desde DATEV. No verificamos el contenido de la base.
+
+**¿Cómo funciona el aprendizaje con DATEV?** El workflow `FormalCheck` crea un archivo de aprendizaje y pone `DX_STATUS = DONE` (**código**). Una [publicación de la comunidad](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(3F5DB89E-10AB-EB9B-946A-CB49EE1F0D53)>) describe un caso en que `Done` se escribía antes de la revisión formal y afectaba a esos archivos.
+
+**¿Se pueden importar facturas automáticamente, sin el botón?** El IX Importer necesita la estructura de contenedor descrita. Una [discusión de la comunidad](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(67A13398-2317-1C8E-EA36-E010823EF2D7)>) trata cómo hacerlo con una regla automática: la regla tiene que reproducir lo que pone el botón.
+
+---
 
 ELO y DocXtractor son productos de sus respectivos propietarios. Esta es una herramienta de pruebas independiente, no un producto oficial de ELO ni de Insiders.
