@@ -1,2 +1,5 @@
 # Sample PDFs are plain ASCII; line-ending conversion would corrupt their offsets.
 *.pdf binary
+# Shell scripts need LF and batch files need CRLF on every checkout.
+*.sh text eol=lf
+*.bat text eol=crlf
