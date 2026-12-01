@@ -534,6 +534,8 @@ send -> analyse -> verify or correct -> LearnModule -> samples -> rules -> next 
 
 **Where is the learned data?** In `SF_LEARN_SAMPLES` and `SF_LEARN_RULES` of the Matching database (**manual**). We had no read access to those databases.
 
+With ELO for DATEV there is also a file step: after the formal check ELO creates a learning file for DocXtractor (**code**). A [community post](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(90C776CF-C839-7197-7929-9BF195271BB9)>) about DocXtractor 6 SP03 reports that these files are written to the subsystem's `AutoVerifier` folder; the path depends on the installation (**community**). The files are the **input** of the process, not the learned rules. On the analysed system `Invoice4Datev\AutoVerifier` existed and was empty (**tested**), which does not prove that nothing was ever learned.
+
 **Is it per vendor?** On `Invoice`, the learning key is the vendor number `VE_VENDOR_NO` (**manual**).
 
 **Can learning be switched off?** The setting `LearnMode` has four values: 0 off, 1 learn and apply, 2 learn only, 3 apply only (**code**).

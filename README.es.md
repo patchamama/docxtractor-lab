@@ -534,6 +534,8 @@ send -> analyse -> verify or correct -> LearnModule -> samples -> rules -> next 
 
 **¿Dónde queda lo aprendido?** En `SF_LEARN_SAMPLES` y `SF_LEARN_RULES` de la base Matching (**manual**). No tuvimos acceso de lectura a esas bases.
 
+En ELO for DATEV hay además un paso por archivos: tras la revisión formal, ELO crea un archivo de aprendizaje para DocXtractor (**código**). Una [publicación de la comunidad](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(90C776CF-C839-7197-7929-9BF195271BB9)>) sobre DocXtractor 6 SP03 indica que esos archivos se escriben en la carpeta `AutoVerifier` del mandante; la ruta depende de la instalación (**comunidad**). Esos archivos son la **entrada** del proceso, no las reglas aprendidas. En el sistema analizado, `Invoice4Datev\AutoVerifier` existía y estaba vacía (**probado**), lo que no demuestra que nunca se haya aprendido nada.
+
 **¿Es por creditor?** En `Invoice`, la clave de aprendizaje es el número de creditor `VE_VENDOR_NO` (**manual**).
 
 **¿Se puede desactivar?** La opción `LearnMode` tiene cuatro valores: 0 apagado, 1 aprende y aplica, 2 solo aprende, 3 solo aplica (**código**).

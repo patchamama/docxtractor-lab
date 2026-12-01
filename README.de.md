@@ -534,6 +534,8 @@ send -> analyse -> verify or correct -> LearnModule -> samples -> rules -> next 
 
 **Wo liegen die Lerndaten?** In `SF_LEARN_SAMPLES` und `SF_LEARN_RULES` der Matching-DB (**Handbuch**). Wir hatten keinen Lesezugriff darauf.
 
+Bei ELO for DATEV gibt es zusätzlich einen Dateischritt: Nach der formellen Prüfung erzeugt ELO eine Lerndatei für DocXtractor (**Code**). Laut einem [Community-Beitrag](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(90C776CF-C839-7197-7929-9BF195271BB9)>) zu DocXtractor 6 SP03 werden diese Dateien in den Ordner `AutoVerifier` des Mandanten geschrieben; der Pfad hängt von der Installation ab (**Community**). Die Dateien sind die **Eingabe** des Prozesses, nicht die gelernten Regeln. Auf dem untersuchten System war `Invoice4Datev\AutoVerifier` vorhanden und leer (**getestet**), was nicht beweist, dass nie gelernt wurde.
+
 **Wird je Kreditor gelernt?** Bei `Invoice` ist der Lernschlüssel die Kreditorennummer `VE_VENDOR_NO` (**Handbuch**).
 
 **Lässt sich das Lernen abschalten?** `LearnMode` hat vier Werte: 0 aus, 1 lernen und anwenden, 2 nur lernen, 3 nur anwenden (**Code**).
