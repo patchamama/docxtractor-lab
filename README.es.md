@@ -8,7 +8,7 @@
 ![CSS3](https://img.shields.io/badge/CSS3-light%20%2F%20dark-1572B6?logo=css3&logoColor=white)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1-5391FE?logo=powershell&logoColor=white)
 ![Hyper-V](https://img.shields.io/badge/Hyper--V-PowerShell_Direct-0078D4?logo=windows&logoColor=white)
-![SQL Server](https://img.shields.io/badge/SQL_Server-read--only-CC2927)
+![SQL Server](https://img.shields.io/badge/SQL_Server-2022-CC2927)
 ![ELO](https://img.shields.io/badge/ELO-Indexserver_REST-004B87)
 ![DocXtractor](https://img.shields.io/badge/ELO_DocXtractor-6.0-004B87)
 ![Mermaid](https://img.shields.io/badge/Mermaid-11.4.1-FF3670?logo=mermaid&logoColor=white)
@@ -52,6 +52,22 @@ Banco de pruebas local para **ELO DocXtractor 6** y el **ELO Textreader**. Enví
 
 ## Arquitectura
 
+![Flujo animado de los cinco escenarios](docs/img/flows.es.svg)
+
+La animación recorre cinco escenarios en bucle (45 s). En cada uno cambian el camino, las cajas que participan y el texto. La genera `node scripts/make-animation.mjs`.
+
+| # | Quién lo inicia | Motor | Resultado |
+| --- | --- | --- | --- |
+| 1 | Script o aplicación por IX REST | Textreader | Texto plano |
+| 2 | Archivos en la carpeta Exchange | DocXtractor | XML de exportación / JSON de análisis |
+| 3 | Nodo de exportación del workflow | DocXtractor (Invoice) | Campos de vuelta en ELO |
+| 4 | Nodo de workflow, botón o subida por IX con `DX_STATUS = Start` | DocXtractor (Invoice4Datev) | Metadatos en ELO |
+| 5 | Workflow de revisión formal | LearnModule de DocXtractor | Filas en las tablas de aprendizaje |
+
+Los escenarios 3 y 4 resumen los workflows de ELO; en [Flujos](#flujos) se indica qué se probó.
+
+### Componentes
+
 ```mermaid
 flowchart LR
   subgraph PC["Tu equipo"]
@@ -68,7 +84,7 @@ flowchart LR
   end
   PS -->|"PowerShell Direct"| EX
   PS -->|"estado, logs, licencia"| DX
-  PS -->|"solo SELECT"| SQL
+  PS -->|"SELECT; pestaña Learning: una clave"| SQL
   API -->|"REST, basic auth"| ELO
   EX --> DX
   DX <--> ELO
@@ -80,6 +96,17 @@ flowchart LR
 Sin framework web ni paso de compilación. La única dependencia en ejecución es Mermaid, para los diagramas.
 
 ## Inicio rápido
+
+### Arranque con un clic
+
+| Sistema | Cómo |
+| --- | --- |
+| Windows | doble clic en `start.bat` |
+| Linux, macOS | `sh start.sh` |
+
+El script usa el Node.js instalado si es 22.5 o superior. Si no, descarga un Node.js portable en `.tools/` (con verificación SHA-256, sin instalar nada en el sistema). Después instala en esta carpeta los paquetes que falten, arranca el servidor y abre el navegador por defecto. Aquí el archivo `.env` es opcional. La primera ejecución puede necesitar internet; el servidor se detiene con Ctrl+C.
+
+Solo la parte de Node.js es portable: Hyper-V y un DocXtractor local siguen necesitando Windows. La descarga en Linux y macOS **no se probó**.
 
 ### Requisitos
 
@@ -151,6 +178,7 @@ La interfaz está en inglés. La cabecera muestra siempre el destino elegido y s
 | **Workflows** | *Scan the repository* | Máscaras con campos de DocXtractor, workflows con nodos resaltados y diagramas, quién los llama, botones | No |
 | **Watcher** | *Start watching* mientras otro sistema envía | Lotes nuevos o modificados, archivos, `import.xml`; *Capture as local sample* | Copia local en `runtime/` |
 | **Compare** | Abrir tras varias ejecuciones | Los últimos cinco resultados en paralelo, con diferencias resaltadas. Se pierde al recargar | No |
+| **Learning** | Ver las tablas de aprendizaje, olvidar una clave (antes se guarda un respaldo), enviar una factura y enseñar los valores correctos con un learn file | Lo leído, y las filas aprendidas antes y después, con el SQL para comprobarlas | **Sí:** borra o restaura una clave y escribe un learn file (`Invoice4Datev`) |
 | **Database** | Conectar y elegir base y tabla | Bases con indicador de acceso, número de filas, hasta 100 filas; secretos ocultos | No: solo `SELECT` |
 | **License** | Leer la licencia, revisar un archivo nuevo, reemplazarla, reiniciar | Tipo, vencimiento, días restantes, límites, funciones | Sí: exige escribir `INSTALL` o confirmar |
 | **Logs** | Elegir un log y filtrar | Líneas resaltadas, eventos de Windows, nivel de log por componente; credenciales ocultas | No |
@@ -233,6 +261,8 @@ El Textreader devuelve **solo texto**, no campos de factura.
 ### ELO Flows (documentado, la app no lo ejecuta)
 
 En el sistema analizado, el mandante `Invoice` toma trabajo de ELO Flows: el Importer **consulta** un flow, carga el documento, escribe `DX_STATUS` en el aspecto `DOCXTRACTOR`, y el Exporter envía un JSON. El contrato se obtuvo del lado de DocXtractor; no se envió ningún documento por ahí. Ver la sección 4 de la [documentación completa](docs/docxtractor.es.md).
+
+**Diagramas completos** de los workflows principales, con las opciones de cada tarea de persona y los botones de la pestaña DATEV: [docs/workflows.es.md](docs/workflows.es.md).
 
 ### Cómo llegan los workflows de ELO a DocXtractor
 
@@ -366,6 +396,7 @@ Conviene saber:
 - Las acciones de PowerShell están en lista blanca y reciben los argumentos como datos.
 - Reemplazar la licencia y reiniciar el servicio exigen confirmación y quedan ligados al equipo que revisaste. La licencia anterior se respalda.
 - El ocultamiento de secretos en logs y base de datos es de **mejor esfuerzo**. Trata los logs como sensibles.
+- La pestaña **Learning** es la única que cambia la base de datos. Borra una clave solo después de guardarla en `runtime/learn-backups/`, rechaza `$Default`, liga cada borrado o learn file al equipo del que se leyeron los datos y permite restaurar el respaldo. Úsala en un sistema de pruebas.
 - Una revisión de seguridad independiente cubrió la primera versión y sus seis hallazgos importantes se corrigieron. **No cubrió el simulador, la extracción con LLM ni el visor.**
 
 ## Limitaciones y lo que falta
@@ -373,7 +404,7 @@ Conviene saber:
 | Prioridad | Falta |
 |---|---|
 | Alta | Paso de verificación: corregir y confirmar campos, y observar `export.xml` (nunca se observó) |
-| Alta | Demostrar el aprendizaje: requiere verificar y leer las bases de DocXtractor |
+| Alta | Demostrar que el aprendizaje **mejora** una extracción: las filas se crean, pero todavía no se observó un resultado mejor |
 | Alta | Facturas escaneadas de prueba (imagen, ruido, rotación) para medir el OCR real |
 | Alta | Revisión de seguridad del simulador, la extracción con LLM y el visor |
 | Media | Pestañas para ELO Flows, ERP Datatransfer (HTTP), importación por correo y por archivo simple; `InvoiceClassic` y `Mailroom` sin probar |
@@ -524,7 +555,7 @@ Enviar por ELO requiere varias llamadas: crear el contenedor, subir el documento
 
 ### Aprendizaje
 
-**¿DocXtractor aprende de facturas nuevas?** Tiene mecanismos de aprendizaje. **No** pudimos verificar qué había aprendido la instalación analizada.
+**¿DocXtractor aprende de facturas nuevas?** Guarda datos aprendidos cuando un documento se verifica. En nuestra prueba, las tablas de aprendizaje de `Invoice4Datev` pasaron de vacías a tener filas (**probado**). **No** se observó una extracción mejor en la factura siguiente.
 
 **¿Qué hace que aprenda?** Según el manual, el LearnModule usa documentos **corregidos o verificados** antes de exportar. Enviar una factura y leer el resultado no le enseña nada.
 
@@ -532,11 +563,11 @@ Enviar por ELO requiere varias llamadas: crear el contenedor, subir el documento
 send -> analyse -> verify or correct -> LearnModule -> samples -> rules -> next analysis
 ```
 
-**¿Dónde queda lo aprendido?** En `SF_LEARN_SAMPLES` y `SF_LEARN_RULES` de la base Matching (**manual**). No tuvimos acceso de lectura a esas bases.
+**¿Dónde queda lo aprendido?** En `SF_LEARN_SAMPLES` y `SF_LEARN_RULES` de la base de cada mandante, por ejemplo `DocXtractor_DB` para `Invoice4Datev` y `DocXtractor_Matching_DB` para `Invoice` (**probado**). La pestaña **Learning** muestra ambas tablas.
 
 En ELO for DATEV hay además un paso por archivos: tras la revisión formal, ELO crea un archivo de aprendizaje para DocXtractor (**código**). Una [publicación de la comunidad](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(90C776CF-C839-7197-7929-9BF195271BB9)>) sobre DocXtractor 6 SP03 indica que esos archivos se escriben en la carpeta `AutoVerifier` del mandante; la ruta depende de la instalación (**comunidad**). Esos archivos son la **entrada** del proceso, no las reglas aprendidas. En el sistema analizado, `Invoice4Datev\AutoVerifier` existía y estaba vacía (**probado**), lo que no demuestra que nunca se haya aprendido nada.
 
-**¿Es por creditor?** En `Invoice`, la clave de aprendizaje es el número de creditor `VE_VENDOR_NO` (**manual**).
+**¿Es por creditor?** En `Invoice4Datev` las claves observadas son `<número de empresa>_<número de creditor>`, más `$Default`, que es compartida (**probado**). Para `Invoice` el manual indica el número de creditor `VE_VENDOR_NO`.
 
 **¿Se puede desactivar?** La opción `LearnMode` tiene cuatro valores: 0 apagado, 1 aprende y aplica, 2 solo aprende, 3 solo aplica (**código**).
 
@@ -546,7 +577,13 @@ En ELO for DATEV hay además un paso por archivos: tras la revisión formal, ELO
 
 **¿Puedo confiar en los datos del creditor devueltos?** Revísalos. Vimos un IBAN distinto del impreso y una nota de crédito asignada a otro creditor existente (**probado**).
 
-**¿Cómo demuestro que aprendió?** Envía una factura nueva, corrígela y confírmala en el Verifier, busca filas nuevas en ambas tablas, envía otra factura del mismo creditor y compara.
+**¿Cómo demuestro que aprendió?** Abre la pestaña **Learning**: muestra lo aprendido, olvida si quieres la clave del creditor de prueba, envía una factura, enseña los valores correctos y compara. Las filas nuevas o modificadas demuestran que el dato se **guardó**. Para ver si el resultado mejora, envía otra factura del mismo creditor y compara los campos.
+
+**¿Se puede enseñar sin el Verifier?** En `Invoice4Datev`, sí: el AutoVerifier toma de `Invoice4Datev\AutoVerifier` un archivo `<GUID del documento de ELO>.xml`, aplica sus valores, marca el documento como verificado y lo hace avanzar. El nuestro se consumió en unos 5 segundos y el lote salió del estado `Verifier` (**probado**, **código**). El mandante `Invoice` no tiene esa carpeta.
+
+**¿Por qué no mejoró la factura siguiente?** No lo sabemos con certeza. Probamos con dos creditores. Con uno que está dos veces en los datos maestros, el creditor siguió vacío y el número de factura siguió cortado. Con otro, DocXtractor siguió eligiendo un creditor distinto con la misma calle, aunque le habíamos enseñado el correcto. Esto sugiere que la identificación del creditor depende de los datos maestros y que el aprendizaje no la cambió. No pudimos leer el `LearnMode` efectivo.
+
+**¿Qué pasa si nadie verifica?** El lote espera en estado `Verifier`, aunque ELO ya muestre `DX_STATUS = Done` (**probado**). En DATEV, el AutoVerifier rechaza los lotes con más de `MaxAgeImageStack` días (2 en la instalación analizada) y los exporta como `Invoice/Reject` (**código**).
 
 ### ELO for DATEV
 
@@ -576,7 +613,7 @@ Estos valores vienen de la configuración de un sistema. Comprueba los tuyos.
 
 **¿Qué datos devuelve?** Metadatos como `ACCOUNTING_NUMBER`, `ACCOUNTING_DATE`, `ACCOUNTING_NET_AMOUNT`, `ACCOUNTING_TOTAL_AMOUNT`, `ACCOUNTING_CURRENCY_CODE` y `DX_DOC_CLASS` (**probado**). Por este canal no devuelve la posición de cada campo.
 
-**¿Por qué el creditor queda vacío en DATEV?** Probablemente depende de los datos maestros de creditores sincronizados desde DATEV. No verificamos el contenido de la base.
+**¿Por qué el creditor queda vacío en DATEV?** En las primeras pruebas, los creditores de prueba no existían en `DocXtractor_DB` (**probado** con SQL). Con creditores de sus datos maestros sí se completó un creditor, aunque no siempre el correcto.
 
 **¿Cómo funciona el aprendizaje con DATEV?** El workflow `FormalCheck` crea un archivo de aprendizaje y pone `DX_STATUS = DONE` (**código**). Una [publicación de la comunidad](<https://community.elo.com/community/plugin/de.elo.ix.plugin.proxy/wf/apps/app/sol.knowledge.apps.KnowledgeBoard/#/post/(3F5DB89E-10AB-EB9B-946A-CB49EE1F0D53)>) describe un caso en que `Done` se escribía antes de la revisión formal y afectaba a esos archivos.
 

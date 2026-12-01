@@ -261,7 +261,7 @@ flowchart LR
 | `sf_log` | Logs and stack state changes (Result DB) |
 | `sf_exported_docs` | Exported documents |
 
-**Review status:** the databases exist **[tested]**, but the available SQL login cannot access the DocXtractor databases, so **their content was not reviewed**. With a `db_datareader` login the **Database** tab shows them.
+**Review status:** reviewed with SQL on 2026-12-01 (`SELECT`). Before the learning test, the learn tables of `Invoice` and `Invoice4Datev` were empty; `InvoiceClassic` held 5 samples and 3 rules, `Order` 20 and 13, `Mailroom` 8 and 8 **[tested]**.
 
 ```sql
 SELECT TOP (50) * FROM DocXtractor_Matching_DB.dbo.SFI_VENDOR;
@@ -380,6 +380,8 @@ Test data created: `CLAUDETEST_*` and `CODEXTEST_*` stacks in the Exchange folde
 
 ## 14. Workflows, metadata forms and buttons
 
+Complete diagrams of the main workflows: [workflows.en.md](workflows.en.md), also under **Documentation → Workflow diagrams** in the app.
+
 Read from this repository **[tested]**: 117 forms, 346 workflow templates, 85 ribbon buttons defined as `Action definition`. The **Workflows** tab repeats the scan and draws each workflow with the involved nodes highlighted.
 
 ### Forms with DocXtractor fields
@@ -488,31 +490,31 @@ Test with unknown vendor **and** recipient: `success=true`, `invalid=false`, cla
 
 ## 18. Does DocXtractor learn, and how?
 
-**It has learning mechanisms; how much this installation has learned could not be checked.**
+**It stores learned data when a document is verified [tested]. A better extraction afterwards was not observed.**
 
-| Point | Evidence |
+### The mechanism in ELO for DATEV [code]
+
+1. After the formal check, the ELO workflow `sol.datev.accounting.Base.FormalCheck` creates a learn file from the document metadata (template `sol.datev.accounting/Configuration/Templates/LearnFile`).
+2. The file `<GUID of the ELO document>.xml` goes to `Invoice4Datev\AutoVerifier`.
+3. The component `AutoverifierInvoiceDatev` (`AutoVerifier.spl`) simulates the Verifier: it finds the stack by the GUID, writes each value into its field (using the position, if given), marks all fields verified and sends the stack to the exporter.
+4. The `LearnModule` then updates `SF_LEARN_SAMPLES` and `SF_LEARN_RULES`.
+
+The file is renamed with a suffix such as `_invalid`, `_no_stack_available` or `_cannot_be_processed` when it cannot be used. Stacks left in `Verifier` longer than `MaxAgeImageStack` days are rejected automatically.
+
+### Experiment [tested]
+
+| Step | Result |
 |---|---|
-| `LearnModule` component configured | [tested] |
-| Learns from corrected or verified documents, before export | [docs] |
-| `LearnMode`: 0 off, 1 learn and apply, 2 learn only, 3 apply only | [code] |
-| No explicit `LearnMode` value in the `.cfg` files; the effective value may be in the Control DB | not verified |
-| Samples in `SF_LEARN_SAMPLES`, rules in `SF_LEARN_RULES` | [docs] |
-| In DATEV the `FormalCheck` workflow creates the learning file and sets `DX_STATUS = DONE` | [code] |
-| An `AutoverifierInvoiceDatev` component exists | [tested] |
+| Before | `DocXtractor_DB`: 0 samples, 0 rules; all test stacks waiting in `Verifier` |
+| First learn file | Consumed in about 5 s; the stack left the Control DB; 3 samples and 2 rules, keys `<recipient>_<vendor>` and `$Default` |
+| Second one, same vendor | Same number of rows, updated contents |
+| Another invoice of that vendor | No change: vendor empty, invoice number cut off |
+| Second vendor: taught `ELO Academy GmbH` | New key stored; the next invoice was still assigned to `ELO Akademie GmbH`, another vendor with the same street |
+| Learning tab: forget, then restore | Contents (SHA-256) and timestamps identical to the originals |
 
-The tests of this lab **teach nothing**: no invoice was verified.
+**Not verified:** why the extraction did not change, the effective `LearnMode` (0 off, 1 learn and apply, 2 learn only, 3 apply only), and learning in `Invoice`, which has no AutoVerifier folder. The duplicate vendor records (81600 and 8160000) as the cause for the first vendor are only a hypothesis.
 
-Confirming it needs a read-only SQL login. A DBA can create one like this (not executed):
-
-```sql
-CREATE LOGIN dx_lab_reader WITH PASSWORD = '<choose-a-strong-password>';
--- repeat for each DocXtractor database
-USE DocXtractor_Matching_DB;
-CREATE USER dx_lab_reader FOR LOGIN dx_lab_reader;
-ALTER ROLE db_datareader ADD MEMBER dx_lab_reader;
-```
-
-Experiment to prove learning: send a new invoice, correct and confirm it in the Verifier, check for new rows in both tables, then send another invoice of the same vendor and compare.
+Repeat it with the **Learning** tab of the app.
 
 ## 19. Simulator
 

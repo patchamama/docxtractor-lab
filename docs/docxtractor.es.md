@@ -263,7 +263,7 @@ flowchart LR
 | `sf_log` | Logs y cambios de estado (Result DB) |
 | `sf_exported_docs` | Documentos exportados |
 
-**Estado de la revisión:** las bases existen **[probado]**, pero el login SQL disponible no tiene acceso a las bases de DocXtractor, así que **su contenido no se revisó**. Con un login con `db_datareader` la pestaña **Database** las muestra.
+**Estado de la revisión:** revisado con SQL el 2026-12-01 (`SELECT`). Antes de la prueba de aprendizaje, las tablas de `Invoice` e `Invoice4Datev` estaban vacías; `InvoiceClassic` tenía 5 samples y 3 reglas, `Order` 20 y 13, `Mailroom` 8 y 8 **[probado]**.
 
 ```sql
 SELECT TOP (50) * FROM DocXtractor_Matching_DB.dbo.SFI_VENDOR;
@@ -382,6 +382,8 @@ Datos de prueba creados: lotes `CLAUDETEST_*` y `CODEXTEST_*` en las carpetas Ex
 
 ## 14. Workflows, máscaras y botones
 
+Diagramas completos de los workflows principales: [workflows.es.md](workflows.es.md), también en **Documentation → Workflow diagrams** dentro de la app.
+
 Lectura del repositorio de esta instalación **[probado]**: 117 máscaras, 346 plantillas de workflow, 85 botones definidos como `Action definition`. La pestaña **Workflows** repite el análisis y dibuja cada workflow con los nodos implicados resaltados.
 
 ### Máscaras con campos de DocXtractor
@@ -488,33 +490,33 @@ Prueba con emisor **y** destinatario desconocidos: `success=true`, `invalid=fals
 - Con emisor desconocido, `Invoice4Datev` llegó a `Done` con número e importes, sin datos de creditor.
 - Riesgo observado: en la nota de crédito asignó **otro creditor existente**.
 
-## 18. ¿DocXtractor aprende? Cómo lo hace
+## 18. ¿DocXtractor aprende, y cómo?
 
-**Sí, tiene mecanismos de aprendizaje; en esta instalación no pude comprobar cuánto ha aprendido.**
+**Guarda datos aprendidos cuando un documento se verifica [probado]. No se observó después una extracción mejor.**
 
-| Punto | Evidencia |
+### El mecanismo en ELO for DATEV [código]
+
+1. Tras la revisión formal, el workflow de ELO `sol.datev.accounting.Base.FormalCheck` crea un learn file a partir de los metadatos del documento (plantilla `sol.datev.accounting/Configuration/Templates/LearnFile`).
+2. El archivo `<GUID del documento de ELO>.xml` va a `Invoice4Datev\AutoVerifier`.
+3. El componente `AutoverifierInvoiceDatev` (`AutoVerifier.spl`) simula el Verifier: busca el lote por el GUID, escribe cada valor en su campo (usando la posición, si viene), marca todos los campos como verificados y envía el lote a exportación.
+4. El `LearnModule` actualiza entonces `SF_LEARN_SAMPLES` y `SF_LEARN_RULES`.
+
+Si el archivo no se puede usar, se renombra con un sufijo como `_invalid`, `_no_stack_available` o `_cannot_be_processed`. Los lotes que siguen en `Verifier` más de `MaxAgeImageStack` días se rechazan solos.
+
+### Experimento [probado]
+
+| Paso | Resultado |
 |---|---|
-| Componente `LearnModule` configurado | [probado] |
-| Aprende de documentos corregidos o verificados, antes del export | [docs] |
-| `LearnMode`: 0 apagado, 1 aprende y aplica, 2 solo aprende, 3 solo aplica | [código] |
-| No hay un valor explícito de `LearnMode` en los `.cfg`; el valor efectivo puede estar en la Control DB | no verificado |
-| Muestras en `SF_LEARN_SAMPLES`, reglas en `SF_LEARN_RULES` | [docs] |
-| En DATEV, el workflow `FormalCheck` crea el "Lernfile" y marca `DX_STATUS = DONE` | [código] |
-| Existe el componente `AutoverifierInvoiceDatev` | [probado] |
+| Antes | `DocXtractor_DB`: 0 samples, 0 reglas; todos los lotes de prueba esperando en `Verifier` |
+| Primer learn file | Consumido en unos 5 s; el lote salió de la Control DB; 3 samples y 2 reglas, claves `<empresa>_<creditor>` y `$Default` |
+| Segundo, mismo creditor | Mismo número de filas, contenido actualizado |
+| Otra factura de ese creditor | Sin cambios: creditor vacío, número de factura cortado |
+| Segundo creditor: se enseñó `ELO Academy GmbH` | Se guardó la clave nueva; la factura siguiente siguió asignada a `ELO Akademie GmbH`, otro creditor con la misma calle |
+| Pestaña Learning: olvidar y restaurar | Contenido (SHA-256) y fechas idénticos a los originales |
 
-Las pruebas de este laboratorio **no enseñan nada**: ninguna factura se verificó.
+**No verificado:** por qué no cambió la extracción, el `LearnMode` efectivo (0 apagado, 1 aprende y aplica, 2 solo aprende, 3 solo aplica) y el aprendizaje en `Invoice`, que no tiene carpeta AutoVerifier. Que los registros duplicados del creditor (81600 y 8160000) expliquen el primer caso es solo una hipótesis.
 
-Para confirmarlo hace falta un login SQL de solo lectura. Un DBA puede crearlo así (no se ejecutó):
-
-```sql
-CREATE LOGIN dx_lab_reader WITH PASSWORD = '<choose-a-strong-password>';
--- repeat for each DocXtractor database
-USE DocXtractor_Matching_DB;
-CREATE USER dx_lab_reader FOR LOGIN dx_lab_reader;
-ALTER ROLE db_datareader ADD MEMBER dx_lab_reader;
-```
-
-Experimento para demostrar el aprendizaje: enviar una factura nueva, corregirla y confirmarla en el Verifier, comprobar filas nuevas en las dos tablas y reenviar otra factura del mismo emisor para comparar.
+Repítelo con la pestaña **Learning** de la app.
 
 ## 19. Simulador
 

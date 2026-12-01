@@ -261,7 +261,7 @@ flowchart LR
 | `sf_log` | Logs und Statuswechsel (Result-DB) |
 | `sf_exported_docs` | Exportierte Dokumente |
 
-**Prüfstand:** Die Datenbanken existieren **[getestet]**, das verfügbare SQL-Login hat aber keinen Zugriff auf die DocXtractor-Datenbanken, ihr **Inhalt wurde daher nicht geprüft**. Mit einem Login mit `db_datareader` zeigt sie der Tab **Database**.
+**Prüfstand:** am 2026-12-01 per SQL geprüft (`SELECT`). Vor dem Lerntest waren die Lerntabellen von `Invoice` und `Invoice4Datev` leer; `InvoiceClassic` hatte 5 Samples und 3 Regeln, `Order` 20 und 13, `Mailroom` 8 und 8 **[getestet]**.
 
 ```sql
 SELECT TOP (50) * FROM DocXtractor_Matching_DB.dbo.SFI_VENDOR;
@@ -380,6 +380,8 @@ Angelegte Testdaten: Stapel `CLAUDETEST_*` und `CODEXTEST_*` in den Exchange-Ver
 
 ## 14. Workflows, Masken und Buttons
 
+Vollständige Diagramme der wichtigsten Workflows: [workflows.de.md](workflows.de.md), in der App auch unter **Documentation → Workflow diagrams**.
+
 Aus diesem Repository gelesen **[getestet]**: 117 Masken, 346 Workflowvorlagen, 85 Menüband-Buttons als `Action definition`. Der Tab **Workflows** wiederholt die Suche und zeichnet jeden Workflow mit hervorgehobenen beteiligten Knoten.
 
 ### Masken mit DocXtractor-Feldern
@@ -488,31 +490,31 @@ Test mit unbekanntem Kreditor **und** Empfänger: `success=true`, `invalid=false
 
 ## 18. Lernt DocXtractor, und wie?
 
-**Er hat Lernmechanismen; wie viel diese Installation gelernt hat, ließ sich nicht prüfen.**
+**Er speichert Lerndaten, sobald ein Dokument verifiziert wird [getestet]. Eine bessere Extraktion wurde danach nicht beobachtet.**
 
-| Punkt | Nachweis |
+### Der Mechanismus in ELO for DATEV [Code]
+
+1. Nach der formellen Prüfung erzeugt der ELO-Workflow `sol.datev.accounting.Base.FormalCheck` aus den Metadaten eine Lerndatei (Vorlage `sol.datev.accounting/Configuration/Templates/LearnFile`).
+2. Die Datei `<GUID des ELO-Dokuments>.xml` gelangt nach `Invoice4Datev\AutoVerifier`.
+3. Die Komponente `AutoverifierInvoiceDatev` (`AutoVerifier.spl`) simuliert den Verifier: Sie findet den Stapel über die GUID, schreibt jeden Wert in sein Feld (bei Angabe mit Position), markiert alle Felder als verifiziert und schickt den Stapel zum Exporter.
+4. Das `LearnModule` aktualisiert danach `SF_LEARN_SAMPLES` und `SF_LEARN_RULES`.
+
+Ist die Datei nicht verwendbar, wird sie mit Endungen wie `_invalid`, `_no_stack_available` oder `_cannot_be_processed` umbenannt. Stapel, die länger als `MaxAgeImageStack` Tage in `Verifier` bleiben, werden automatisch abgewiesen.
+
+### Versuch [getestet]
+
+| Schritt | Ergebnis |
 |---|---|
-| Komponente `LearnModule` konfiguriert | [getestet] |
-| Lernt aus korrigierten oder bestätigten Dokumenten, vor dem Export | [Doku] |
-| `LearnMode`: 0 aus, 1 lernen und anwenden, 2 nur lernen, 3 nur anwenden | [Code] |
-| Kein expliziter `LearnMode` in den `.cfg`; der wirksame Wert kann in der Control-DB stehen | nicht geprüft |
-| Beispiele in `SF_LEARN_SAMPLES`, Regeln in `SF_LEARN_RULES` | [Doku] |
-| Bei DATEV erzeugt der Workflow `FormalCheck` die Lerndatei und setzt `DX_STATUS = DONE` | [Code] |
-| Komponente `AutoverifierInvoiceDatev` vorhanden | [getestet] |
+| Vorher | `DocXtractor_DB`: 0 Samples, 0 Regeln; alle Teststapel warten in `Verifier` |
+| Erste Lerndatei | Nach etwa 5 s verarbeitet; Stapel aus der Control-DB verschwunden; 3 Samples und 2 Regeln, Schlüssel `<Mandant>_<Kreditor>` und `$Default` |
+| Zweite, gleicher Kreditor | Gleiche Zeilenzahl, Inhalt aktualisiert |
+| Weitere Rechnung dieses Kreditors | Keine Änderung: Kreditor leer, Rechnungsnummer abgeschnitten |
+| Zweiter Kreditor: `ELO Academy GmbH` beigebracht | Neuer Schlüssel gespeichert; die nächste Rechnung wurde weiter `ELO Akademie GmbH` zugeordnet, einem anderen Kreditor mit derselben Straße |
+| Tab Learning: vergessen und wiederherstellen | Inhalt (SHA-256) und Zeitstempel identisch mit dem Original |
 
-Die Tests dieses Labs **lehren nichts**: Keine Rechnung wurde verifiziert.
+**Nicht geprüft:** warum sich die Extraktion nicht änderte, der wirksame `LearnMode` (0 aus, 1 lernen und anwenden, 2 nur lernen, 3 nur anwenden) und das Lernen in `Invoice` ohne AutoVerifier-Ordner. Dass die doppelten Kreditorensätze (81600 und 8160000) den ersten Fall erklären, ist nur eine Hypothese.
 
-Zur Bestätigung braucht es ein SQL-Login nur mit Leserechten. Ein DBA kann es so anlegen (nicht ausgeführt):
-
-```sql
-CREATE LOGIN dx_lab_reader WITH PASSWORD = '<choose-a-strong-password>';
--- repeat for each DocXtractor database
-USE DocXtractor_Matching_DB;
-CREATE USER dx_lab_reader FOR LOGIN dx_lab_reader;
-ALTER ROLE db_datareader ADD MEMBER dx_lab_reader;
-```
-
-Experiment als Lernnachweis: neue Rechnung senden, im Verifier korrigieren und bestätigen, neue Zeilen in beiden Tabellen prüfen, weitere Rechnung desselben Kreditors senden und vergleichen.
+Der Tab **Learning** der App wiederholt den Versuch.
 
 ## 19. Simulator
 
