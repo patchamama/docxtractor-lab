@@ -119,6 +119,9 @@ DB_PASSWORD=
 
 **No DocXtractor at hand?** Start the app with an empty `.env`, open the **Simulator** tab and choose *Use the simulator as target*.
 
+- **Until you choose the simulator, the target is the local machine.** Without a local DocXtractor the header and the Connection tab show an error such as "path `C:\DocXtractorII_6` not found" (in the language of your Windows). This is expected.
+- **The Workflows, License and Database tabs do not work with the simulator**, because it does not implement those parts. The Logs tab only lists simulator errors.
+
 ### Preparing a DocXtractor subsystem
 
 The Exchange channel only works if the subsystem has it:

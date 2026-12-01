@@ -119,6 +119,9 @@ DB_PASSWORD=
 
 **Kein DocXtractor vorhanden?** Mit leerer `.env` starten, Tab **Simulator** öffnen und *Use the simulator as target* wählen.
 
+- **Bis zur Wahl des Simulators ist das Ziel der lokale Rechner.** Ohne lokalen DocXtractor zeigen Kopfzeile und Tab Connection einen Fehler wie „Pfad `C:\DocXtractorII_6` nicht gefunden“ (in der Sprache des Windows). Das ist erwartet.
+- **Die Tabs Workflows, License und Database funktionieren mit dem Simulator nicht**, weil er diese Teile nicht umsetzt. Der Tab Logs zeigt nur Fehler des Simulators.
+
 ### Einen DocXtractor-Mandanten vorbereiten
 
 Der Exchange-Kanal funktioniert nur, wenn der Mandant ihn besitzt:

@@ -119,6 +119,9 @@ DB_PASSWORD=
 
 **¿No tienes un DocXtractor?** Arranca con un `.env` vacío, abre la pestaña **Simulator** y elige *Use the simulator as target*.
 
+- **Hasta que elijas el simulador, el destino es el equipo local.** Sin un DocXtractor local, la cabecera y la pestaña Connection muestran un error como "no se encuentra la ruta `C:\DocXtractorII_6`" (en el idioma de tu Windows). Es lo esperado.
+- **Las pestañas Workflows, License y Database no funcionan con el simulador**, porque no implementa esas partes. La pestaña Logs solo muestra errores del simulador.
+
 ### Preparar un mandante de DocXtractor
 
 El canal Exchange solo funciona si el mandante lo tiene:
