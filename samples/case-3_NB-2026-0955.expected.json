@@ -1,0 +1,301 @@
+{
+  "invoice": {
+    "id": "case-3",
+    "title": "Mixed VAT 19 % and 7 %",
+    "purpose": "Two tax rates must be separated.",
+    "creditNote": false,
+    "number": "NB-2026-0955",
+    "currency": "EUR",
+    "date": "2026-11-24",
+    "deliveryDate": "2026-11-22",
+    "dueDate": "2026-12-08",
+    "dueDays": 14,
+    "vendor": {
+      "name": "Nordlicht Bürobedarf GmbH",
+      "street": "Hafenweg 21",
+      "zip": "24103",
+      "city": "Kiel",
+      "vatId": "DE811234567",
+      "taxNo": "20/112/40817",
+      "bank": "21050000",
+      "account": "1002345678",
+      "bic": "HSHNDEHHXXX",
+      "iban": "DE05210500001002345678"
+    },
+    "recipient": {
+      "name": "Contelo GmbH",
+      "street": "Europaallee 5",
+      "zip": "66113",
+      "city": "Saarbrücken",
+      "vatId": "DE123456987"
+    },
+    "items": [
+      {
+        "position": 1,
+        "article": "A-1001",
+        "description": "Monitor 27 Zoll",
+        "quantity": 1,
+        "price": 219,
+        "rate": 19,
+        "total": 219
+      },
+      {
+        "position": 2,
+        "article": "A-1002",
+        "description": "Tastatur kabellos",
+        "quantity": 2,
+        "price": 49.9,
+        "rate": 19,
+        "total": 99.8
+      },
+      {
+        "position": 3,
+        "article": "B-2001",
+        "description": "Kopierpapier A4 Karton",
+        "quantity": 1,
+        "price": 28.75,
+        "rate": 7,
+        "total": 28.75
+      },
+      {
+        "position": 4,
+        "article": "B-2002",
+        "description": "Aktenordner 10er Pack",
+        "quantity": 2,
+        "price": 19.9,
+        "rate": 7,
+        "total": 39.8
+      }
+    ],
+    "totals": {
+      "taxes": [
+        {
+          "rate": 19,
+          "net": 318.8,
+          "tax": 60.57
+        },
+        {
+          "rate": 7,
+          "net": 68.55,
+          "tax": 4.8
+        }
+      ],
+      "net": 387.35,
+      "tax": 65.37,
+      "gross": 452.72
+    }
+  },
+  "expected": {
+    "docxtractor": [
+      {
+        "field": "INV_NUMBER",
+        "expected": "NB-2026-0955",
+        "kind": "code"
+      },
+      {
+        "field": "INV_DATE",
+        "expected": "2026-11-24",
+        "kind": "date"
+      },
+      {
+        "field": "INV_DELIVERY_DATE",
+        "expected": "2026-11-22",
+        "kind": "date"
+      },
+      {
+        "field": "INV_AMOUNT",
+        "expected": 452.72,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_CURRENCY",
+        "expected": "EUR",
+        "kind": "text"
+      },
+      {
+        "field": "INV_CREDIT_NOTE",
+        "expected": 0,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_NET_AMOUNT1",
+        "expected": 318.8,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_TAX_RATE1",
+        "expected": 19,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_TAX_AMOUNT1",
+        "expected": 60.57,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_NET_AMOUNT2",
+        "expected": 68.55,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_TAX_RATE2",
+        "expected": 7,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_TAX_AMOUNT2",
+        "expected": 4.8,
+        "kind": "amount"
+      },
+      {
+        "field": "VE_NAME",
+        "expected": "Nordlicht Bürobedarf GmbH",
+        "kind": "text"
+      },
+      {
+        "field": "VE_STREET",
+        "expected": "Hafenweg 21",
+        "kind": "text"
+      },
+      {
+        "field": "VE_ZIPCODE",
+        "expected": "24103",
+        "kind": "code"
+      },
+      {
+        "field": "VE_CITY",
+        "expected": "Kiel",
+        "kind": "text"
+      },
+      {
+        "field": "VE_VAT_ID_NO",
+        "expected": "DE811234567",
+        "kind": "code"
+      },
+      {
+        "field": "VE_IBAN",
+        "expected": "DE05210500001002345678",
+        "kind": "code"
+      },
+      {
+        "field": "RE_NAME",
+        "expected": "Contelo GmbH",
+        "kind": "text"
+      },
+      {
+        "field": "InvoiceItems (rows)",
+        "expected": 4,
+        "kind": "amount"
+      }
+    ],
+    "elo": [
+      {
+        "field": "ACCOUNTING_NUMBER",
+        "expected": "NB-2026-0955",
+        "kind": "code"
+      },
+      {
+        "field": "ACCOUNTING_DATE",
+        "expected": "2026-11-24",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_DUE_DATE",
+        "expected": "2026-12-08",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_DELIVERY_DATE",
+        "expected": "2026-11-22",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_NET_AMOUNT",
+        "expected": 387.35,
+        "kind": "amount"
+      },
+      {
+        "field": "ACCOUNTING_TOTAL_AMOUNT",
+        "expected": 452.72,
+        "kind": "amount"
+      },
+      {
+        "field": "ACCOUNTING_CURRENCY_CODE",
+        "expected": "EUR",
+        "kind": "text"
+      }
+    ],
+    "textreader": [
+      {
+        "field": "Invoice number",
+        "expected": "NB-2026-0955",
+        "kind": "contains"
+      },
+      {
+        "field": "Invoice date",
+        "expected": "24.11.2026",
+        "kind": "contains"
+      },
+      {
+        "field": "Delivery date",
+        "expected": "22.11.2026",
+        "kind": "contains"
+      },
+      {
+        "field": "Net total",
+        "expected": "387,35",
+        "kind": "contains"
+      },
+      {
+        "field": "Gross total",
+        "expected": "452,72",
+        "kind": "contains"
+      },
+      {
+        "field": "VAT 19 %",
+        "expected": "60,57",
+        "kind": "contains"
+      },
+      {
+        "field": "VAT 7 %",
+        "expected": "4,80",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor name",
+        "expected": "Nordlicht Bürobedarf GmbH",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor street",
+        "expected": "Hafenweg 21",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor city",
+        "expected": "24103 Kiel",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor VAT ID",
+        "expected": "DE811234567",
+        "kind": "contains"
+      },
+      {
+        "field": "IBAN",
+        "expected": "DE05210500001002345678",
+        "kind": "contains"
+      },
+      {
+        "field": "Recipient",
+        "expected": "Contelo GmbH",
+        "kind": "contains"
+      },
+      {
+        "field": "Last article",
+        "expected": "B-2002",
+        "kind": "contains"
+      }
+    ]
+  }
+}

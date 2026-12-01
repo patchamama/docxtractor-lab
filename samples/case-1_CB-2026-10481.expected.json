@@ -1,0 +1,268 @@
+{
+  "invoice": {
+    "id": "case-1",
+    "title": "Known vendor, 19 % VAT",
+    "purpose": "Baseline: the vendor exists in the demo master data.",
+    "creditNote": false,
+    "number": "CB-2026-10481",
+    "currency": "EUR",
+    "date": "2026-11-28",
+    "deliveryDate": "2026-11-26",
+    "dueDate": "2026-12-12",
+    "dueDays": 14,
+    "vendor": {
+      "name": "Computerblitz OHG",
+      "street": "Göppinger Straße 15",
+      "zip": "70121",
+      "city": "Stuttgart",
+      "vatId": "DE654987321",
+      "taxNo": "3498382",
+      "bank": "68050000",
+      "account": "4000445180",
+      "bic": "FRSPDE66XXX",
+      "known": true,
+      "iban": "DE14680500004000445180"
+    },
+    "recipient": {
+      "name": "Contelo GmbH",
+      "street": "Europaallee 5",
+      "zip": "66113",
+      "city": "Saarbrücken",
+      "vatId": "DE123456987"
+    },
+    "items": [
+      {
+        "position": 1,
+        "article": "A-1001",
+        "description": "Monitor 27 Zoll",
+        "quantity": 1,
+        "price": 219,
+        "rate": 19,
+        "total": 219
+      },
+      {
+        "position": 2,
+        "article": "A-1002",
+        "description": "Tastatur kabellos",
+        "quantity": 2,
+        "price": 49.9,
+        "rate": 19,
+        "total": 99.8
+      },
+      {
+        "position": 3,
+        "article": "A-1003",
+        "description": "Maus ergonomisch",
+        "quantity": 3,
+        "price": 34.5,
+        "rate": 19,
+        "total": 103.5
+      }
+    ],
+    "totals": {
+      "taxes": [
+        {
+          "rate": 19,
+          "net": 422.3,
+          "tax": 80.24
+        }
+      ],
+      "net": 422.3,
+      "tax": 80.24,
+      "gross": 502.54
+    }
+  },
+  "expected": {
+    "docxtractor": [
+      {
+        "field": "INV_NUMBER",
+        "expected": "CB-2026-10481",
+        "kind": "code"
+      },
+      {
+        "field": "INV_DATE",
+        "expected": "2026-11-28",
+        "kind": "date"
+      },
+      {
+        "field": "INV_DELIVERY_DATE",
+        "expected": "2026-11-26",
+        "kind": "date"
+      },
+      {
+        "field": "INV_AMOUNT",
+        "expected": 502.54,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_CURRENCY",
+        "expected": "EUR",
+        "kind": "text"
+      },
+      {
+        "field": "INV_CREDIT_NOTE",
+        "expected": 0,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_NET_AMOUNT1",
+        "expected": 422.3,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_TAX_RATE1",
+        "expected": 19,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_TAX_AMOUNT1",
+        "expected": 80.24,
+        "kind": "amount"
+      },
+      {
+        "field": "VE_NAME",
+        "expected": "Computerblitz OHG",
+        "kind": "text"
+      },
+      {
+        "field": "VE_STREET",
+        "expected": "Göppinger Straße 15",
+        "kind": "text"
+      },
+      {
+        "field": "VE_ZIPCODE",
+        "expected": "70121",
+        "kind": "code"
+      },
+      {
+        "field": "VE_CITY",
+        "expected": "Stuttgart",
+        "kind": "text"
+      },
+      {
+        "field": "VE_VAT_ID_NO",
+        "expected": "DE654987321",
+        "kind": "code"
+      },
+      {
+        "field": "VE_IBAN",
+        "expected": "DE14680500004000445180",
+        "kind": "code"
+      },
+      {
+        "field": "RE_NAME",
+        "expected": "Contelo GmbH",
+        "kind": "text"
+      },
+      {
+        "field": "InvoiceItems (rows)",
+        "expected": 3,
+        "kind": "amount"
+      }
+    ],
+    "elo": [
+      {
+        "field": "ACCOUNTING_NUMBER",
+        "expected": "CB-2026-10481",
+        "kind": "code"
+      },
+      {
+        "field": "ACCOUNTING_DATE",
+        "expected": "2026-11-28",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_DUE_DATE",
+        "expected": "2026-12-12",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_DELIVERY_DATE",
+        "expected": "2026-11-26",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_NET_AMOUNT",
+        "expected": 422.3,
+        "kind": "amount"
+      },
+      {
+        "field": "ACCOUNTING_TOTAL_AMOUNT",
+        "expected": 502.54,
+        "kind": "amount"
+      },
+      {
+        "field": "ACCOUNTING_CURRENCY_CODE",
+        "expected": "EUR",
+        "kind": "text"
+      }
+    ],
+    "textreader": [
+      {
+        "field": "Invoice number",
+        "expected": "CB-2026-10481",
+        "kind": "contains"
+      },
+      {
+        "field": "Invoice date",
+        "expected": "28.11.2026",
+        "kind": "contains"
+      },
+      {
+        "field": "Delivery date",
+        "expected": "26.11.2026",
+        "kind": "contains"
+      },
+      {
+        "field": "Net total",
+        "expected": "422,30",
+        "kind": "contains"
+      },
+      {
+        "field": "Gross total",
+        "expected": "502,54",
+        "kind": "contains"
+      },
+      {
+        "field": "VAT 19 %",
+        "expected": "80,24",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor name",
+        "expected": "Computerblitz OHG",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor street",
+        "expected": "Göppinger Straße 15",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor city",
+        "expected": "70121 Stuttgart",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor VAT ID",
+        "expected": "DE654987321",
+        "kind": "contains"
+      },
+      {
+        "field": "IBAN",
+        "expected": "DE14680500004000445180",
+        "kind": "contains"
+      },
+      {
+        "field": "Recipient",
+        "expected": "Contelo GmbH",
+        "kind": "contains"
+      },
+      {
+        "field": "Last article",
+        "expected": "A-1003",
+        "kind": "contains"
+      }
+    ]
+  }
+}

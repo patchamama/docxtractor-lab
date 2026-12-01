@@ -1,0 +1,44 @@
+:root { --bg: #f5f6f8; --card: #fff; --text: #1c2430; --muted: #66707e; --line: #dde1e7; --accent: #1565c0; --ok: #1b7f3b; --warn: #a96300; --bad: #b3261e; --code: #f0f2f5; }
+@media (prefers-color-scheme: dark) { :root { --bg: #12161c; --card: #1b212a; --text: #e4e8ee; --muted: #98a3b3; --line: #303947; --accent: #6cb0ff; --ok: #58c77c; --warn: #e5a54b; --bad: #ff8077; --code: #11151b; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
+h1 { font-size: 18px; margin: 0; } h2 { font-size: 16px; margin: 0 0 8px; } h3 { font-size: 14px; margin: 14px 0 6px; }
+nav { display: flex; gap: 4px; padding: 8px 16px 0; flex-wrap: wrap; }
+nav button { border-radius: 8px 8px 0 0; border-bottom: none; }
+nav button.active { background: var(--accent); color: #fff; }
+main { padding: 12px 16px 40px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+.row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+input, select, button { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+button { cursor: pointer; } button.primary { background: var(--accent); color: #fff; border-color: var(--accent); } button:disabled { opacity: .5; cursor: default; }
+.hint { color: var(--muted); margin: 4px 0 10px; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 99px; border: 1px solid currentColor; font-size: 12px; margin-right: 4px; }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.health span { margin-left: 10px; }
+.scroll { overflow: auto; max-height: 62vh; border: 1px solid var(--line); border-radius: 6px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { position: sticky; top: 0; background: var(--card); }
+td.value { font-weight: 600; word-break: break-word; }
+tr.differs td { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 10px; overflow: auto; max-height: 55vh; white-space: pre-wrap; word-break: break-word; font: 12px/1.5 ui-monospace, Consolas, monospace; margin: 6px 0; }
+code { font-family: ui-monospace, Consolas, monospace; background: var(--code); padding: 0 4px; border-radius: 4px; }
+pre code { background: none; padding: 0; }
+.flow { display: flex; flex-wrap: wrap; gap: 6px 0; margin: 12px 0; padding: 0; list-style: none; counter-reset: step; }
+.flow li { display: flex; align-items: center; }
+.flow li + li::before { content: ""; width: 22px; height: 2px; background: var(--line); }
+.flow .node { border: 2px solid var(--line); border-radius: 8px; padding: 6px 10px; min-width: 110px; }
+.flow .node small { display: block; color: var(--muted); }
+.flow .done .node { border-color: var(--ok); }
+.flow .done::before { background: var(--ok); }
+.flow .active .node { border-color: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+.flow .failed .node { border-color: var(--bad); }
+@keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .flow .active .node { animation: none; } }
+.t-key { color: var(--accent); } .t-str { color: var(--ok); } .t-num { color: var(--warn); } .t-tag { color: var(--accent); } .t-com { color: var(--muted); }
+.log-error { color: var(--bad); font-weight: 600; } .log-warn { color: var(--warn); } .log-time { color: var(--muted); } mark { background: #ffe27a; color: #222; }
+.markdown { max-width: 980px; } .markdown table { margin: 8px 0; } .markdown th { position: static; } .markdown h1 { font-size: 24px; } .markdown h2 { margin-top: 24px; border-bottom: 1px solid var(--line); }
+.mermaid { background: #fff; border-radius: 8px; padding: 10px; overflow-x: auto; }
+iframe.pdf { width: 100%; height: 75vh; border: 1px solid var(--line); border-radius: 6px; background: #fff; }

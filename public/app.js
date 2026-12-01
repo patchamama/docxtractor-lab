@@ -1,0 +1,777 @@
+import { renderMarkdown, highlight, escapeHtml } from './markdown.js';
+import { evaluate, analysisValues } from './expect.js';
+import { documentViewer } from './viewer.js';
+
+// DOM helper: text children are always inserted as text, never as HTML.
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+    else if (key === 'html') el.innerHTML = value; // only for output of highlight()/renderMarkdown()
+    else if (value !== undefined && value !== false) el.setAttribute(key, value === true ? '' : value);
+  }
+  el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false).map((c) => (c instanceof Node ? c : String(c))));
+  return el;
+}
+
+async function api(path, body) {
+  const response = await fetch(path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
+  return data;
+}
+
+const list = (value) => [value ?? []].flat();
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const card = (title, ...children) => h('section', { class: 'card' }, title ? h('h2', {}, title) : null, ...children);
+const errorBox = (error) => h('p', { class: 'bad' }, `Error: ${error.message}`);
+const code = (text, language) => h('pre', { html: highlight(text, language) });
+const field = (label, input) => h('label', {}, label, input);
+const select = (options, value) => {
+  const el = h('select', {}, options.map((o) => h('option', { value: o }, o)));
+  if (value) el.value = value;
+  return el;
+};
+const table = (columns, rows, rowClass) => h('div', { class: 'scroll' }, h('table', {},
+  h('thead', {}, h('tr', {}, columns.map((c) => h('th', {}, c)))),
+  h('tbody', {}, rows.map((r, i) => h('tr', { class: rowClass?.(i) }, r.map((c, j) => h('td', { class: j === 1 ? 'value' : '' }, c instanceof Node ? c : String(c ?? ''))))))));
+
+async function busy(target, task, text = 'Working...') {
+  target.replaceChildren(h('p', { class: 'hint' }, text));
+  try {
+    await task();
+  } catch (error) {
+    target.replaceChildren(errorBox(error));
+  }
+}
+
+const readFiles = (input) => Promise.all([...input.files].map((file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve({ name: file.name, base64: String(reader.result).split(',')[1] });
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(file);
+})));
+
+function download(name, text) {
+  const link = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name });
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+// Graphical flow: nodes before `current` are done, `current` pulses until the run ends.
+function flow(steps, current, { failed = false, finished = false } = {}) {
+  return h('ol', { class: 'flow' }, steps.map(([title, detail], i) => {
+    let state = i < current ? 'done' : '';
+    if (i === current) state = failed ? 'failed' : finished ? 'done' : 'active';
+    return h('li', { class: state }, h('div', { class: 'node' }, `${i + 1}. ${title}`, h('small', {}, detail)));
+  }));
+}
+
+// Results kept for the session so different runs and channels can be compared.
+const runs = [];
+function remember(label, values) {
+  runs.unshift({ label: `${new Date().toLocaleTimeString()} ${label}`, values });
+}
+
+function resultView(result) {
+  const raw = h('div', {}, h('h3', {}, `Raw ${result.name}`),
+    h('button', { onclick: () => download(result.name, result.raw) }, 'Download'),
+    code(result.name.endsWith('.json') ? pretty(result.raw) : result.raw, result.name.endsWith('.json') ? 'json' : 'xml'));
+  if (result.error) return h('div', {}, errorBox(new Error(result.error)), raw);
+  if (result.xmlRows) {
+    return h('div', {}, h('h3', {}, `Export XML: ${result.xmlRows.length} named elements`),
+      table(['Name', 'Value', 'Element'], result.xmlRows.map((r) => [r.name, r.value, r.element])), raw);
+  }
+  const { meta, fields, tables } = result.analysis;
+  const filter = h('input', { placeholder: 'Filter fields or values' });
+  const onlyFilled = h('input', { type: 'checkbox', checked: true });
+  const holder = h('div');
+  const draw = () => {
+    const needle = filter.value.toLowerCase();
+    const rows = fields.filter((f) => (!onlyFilled.checked || String(f.value) !== '') && `${f.name} ${f.value}`.toLowerCase().includes(needle));
+    holder.replaceChildren(table(['Field', 'Value', 'Verified', 'Check', 'Changed by', 'Page', 'Position (left, top, width, height)'], rows.map((f) => [
+      f.name, String(f.value), h('span', { class: f.verified ? 'ok' : 'warn' }, f.verified ? 'yes' : 'no'), f.checkState, f.alteredBy,
+      f.page === null ? '' : f.page + 1, f.geo ? `${f.geo.left}, ${f.geo.top}, ${f.geo.width}, ${f.geo.height}` : '',
+    ])));
+  };
+  filter.addEventListener('input', draw);
+  onlyFilled.addEventListener('change', draw);
+  draw();
+  return h('div', {},
+    h('p', {}, ['documentClass', 'documentType', 'state', 'category'].map((k) => h('span', { class: 'badge' }, `${k}: ${meta[k]}`)),
+      h('span', { class: 'badge ok' }, `${fields.filter((f) => String(f.value) !== '').length} of ${fields.length} fields filled`)),
+    h('div', { class: 'row' }, filter, h('label', {}, 'Only filled', onlyFilled)),
+    holder,
+    tables.map((t) => h('div', {}, h('h3', {}, `Table ${t.name} (${t.rows.length} rows)`), t.rows.length ? table(t.columns, t.rows.map((r) => r.map(String))) : null)),
+    raw);
+}
+
+function pretty(text) {
+  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+}
+
+// ---------------------------------------------------------------- Connection
+async function overview(view) {
+  const targets = h('div');
+  const status = h('div');
+  const loadStatus = () => busy(status, async () => {
+    const s = await api('/api/status');
+    status.replaceChildren(
+      h('p', {}, `Computer ${s.computer}, root ${s.dxRoot}`),
+      h('h3', {}, 'Services'),
+      table(['Service', 'Status'], list(s.services).map((x) => [x.name, h('span', { class: x.status === 'Running' ? 'ok' : 'bad' }, x.status)])),
+      h('h3', {}, `Running components (${list(s.components).length})`),
+      table(['Component', 'PID', 'Since'], list(s.components).map((c) => [c.name, c.pid, c.since])),
+      h('h3', {}, 'Subsystems (tenants)'),
+      table(['Subsystem', 'Intake channel', 'Categories', 'smartBlocks', 'Custom import/export scripts'], list(s.subsystems).map((x) => [
+        x.name, intake(list(x.blocks)), list(x.categories).join(', '), list(x.blocks).join(', '), list(x.customScripts).join(', '),
+      ])));
+  }, 'Reading services, components and subsystems...');
+  const detect = () => busy(targets, async () => {
+    const found = await api('/api/targets');
+    targets.replaceChildren(table(['Name', 'Type', 'State', 'DocXtractor', 'CoordinatorKernel', ''], list(found.targets).map((t) => [
+      t.name, t.type, t.state, t.detected ? h('span', { class: 'ok' }, t.dxRoot) : h('span', {}, t.error ?? 'not detected'), t.coordinator ?? '',
+      t.detected ? h('button', { onclick: async () => { await api('/api/target', { type: t.type, name: t.name, dxRoot: t.dxRoot }); await refreshHealth(); loadStatus(); } }, 'Use this one') : '',
+    ])), found.hyperVError ? h('p', { class: 'warn' }, `Hyper-V: ${found.hyperVError}`) : null);
+  }, 'Probing the local machine and every running VM...');
+  view.append(
+    card('Where is DocXtractor?', h('p', { class: 'hint' }, 'Detects a local installation and Hyper-V VMs. Only running VMs are probed.'),
+      h('button', { class: 'primary', onclick: detect }, 'Detect installations'), targets),
+    card('Status of the selected target', h('button', { onclick: loadStatus }, 'Refresh'), status));
+  loadStatus();
+}
+
+function intake(blocks) {
+  const channels = [];
+  if (blocks.includes('StdXmlImport')) channels.push('Exchange directory (Standard XML)');
+  if (blocks.includes('IXImporter')) channels.push('ELO repository (IX Importer)');
+  if (blocks.includes('MailImport')) channels.push('E-mail');
+  if (blocks.includes('SimpleFileImporter')) channels.push('Watched folder');
+  return channels.join(' + ') || 'none by smartBlock';
+}
+
+// ---------------------------------------------------------------- Exchange channel
+const EXCHANGE_STEPS = [['Stack folder', 'files + import.xml'], ['Trigger', 'sf_import_start'], ['Importer', 'sf_import_reading'], ['Analyser', 'OCR and extraction'], ['Result', 'analysis JSON'], ['Export', 'export XML after verification']];
+
+async function exchange(view) {
+  const files = h('input', { type: 'file', multiple: true, accept: '.pdf,.tif,.tiff,.xml,.jpg,.png' });
+  const subsystem = select(['Invoice', 'Order'], 'Invoice');
+  const category = h('input', { value: 'Invoice', size: 14 });
+  const mode = select(['one-per-file', 'batch'], 'one-per-file');
+  const priority = h('input', { type: 'number', min: 1, max: 9, value: 5, style: 'width:70px' });
+  const preview = h('div');
+  const output = h('div');
+  subsystem.addEventListener('change', () => { category.value = subsystem.value; });
+  const request = async () => ({ files: await readFiles(files), subsystem: subsystem.value, category: category.value, mode: mode.value, priority: priority.value });
+
+  const showPreview = () => busy(preview, async () => {
+    const { stacks } = await api('/api/preview', await request());
+    preview.replaceChildren(...stacks.map((s) => h('details', { open: true }, h('summary', {}, `import.xml of ${s.stackId} (${s.files.map((f) => `${f.originalName} as ${f.name}`).join(', ')})`), code(s.importXml, 'xml'))));
+  });
+
+  const send = () => busy(output, async () => {
+    const { sent } = await api('/api/send', await request());
+    output.replaceChildren();
+    for (const stack of sent) {
+      const box = card(`Stack ${stack.stackId}`);
+      output.append(box);
+      follow(box, stack);
+    }
+  }, 'Checking CoordinatorKernel and writing the stack...');
+
+  view.append(card('Send invoices through the Exchange directory',
+    h('p', { class: 'hint' }, 'The app creates a folder per stack in <root>\\<subsystem>\\Exchange, copies the files, writes import.xml and finally the empty trigger file. The importer polls every few seconds (Invoice: 60 s).'),
+    h('div', { class: 'row' }, field('Invoices (one or many)', files), field('Subsystem', subsystem), field('Category', category), field('Stacking', mode), field('Priority', priority),
+      h('button', { onclick: showPreview }, 'Review trigger and import.xml'), h('button', { class: 'primary', onclick: send }, 'Send to DocXtractor')),
+    flow(EXCHANGE_STEPS, -1), preview), output);
+}
+
+function follow(box, stack) {
+  const live = h('div');
+  const steps = h('details', { open: true }, h('summary', {}, 'What was written, step by step'), list(stack.steps).map((s) => h('div', {},
+    h('p', {}, h('span', { class: 'badge' }, s.step), h('code', {}, s.path), s.originalName ? ` from ${s.originalName}` : '', s.bytes !== undefined ? ` (${s.bytes} bytes)` : ''),
+    s.step === 'import-xml' ? code(s.content, 'xml') : null,
+    s.step === 'trigger-file' ? h('p', { class: 'hint' }, 'The trigger is an empty file. Its name carries the stack ID, its suffix carries the state, and DocXtractor renames it as it works.') : null)));
+  box.append(steps, live);
+  const started = Date.now();
+  (async () => {
+    while (box.isConnected && Date.now() - started < 15 * 60_000) {
+      try {
+        const s = await api(`/api/stack?subsystem=${encodeURIComponent(stack.subsystem)}&stackId=${encodeURIComponent(stack.stackId)}`);
+        const failed = s.state.phase.endsWith('error');
+        // Only Invoice has the lab hook that writes analysis JSON; elsewhere the import marker is the last visible step.
+        const stop = s.state.done || (stack.subsystem !== 'Invoice' && s.state.phase === 'analysing' && list(s.files).some((f) => f.name.endsWith('.sft')));
+        live.replaceChildren(
+          flow(EXCHANGE_STEPS, s.state.step, { failed, finished: stop }),
+          h('p', {}, `Phase: ${s.state.phase}. Waiting ${Math.round((Date.now() - started) / 1000)} s.`),
+          h('details', {}, h('summary', {}, 'Files in the stack folder and trigger state'),
+            h('p', {}, h('code', {}, s.directory)),
+            table(['File', 'Bytes', 'Time'], [...list(s.triggers).map((t) => [`..\\${t.name}`, 0, t.time]), ...list(s.files).map((f) => [f.name, f.bytes, f.time])])),
+          ...list(s.results).slice(0, 1).map(resultView),
+          ...list(s.results).filter((r) => r.xmlRows).slice(0, 1).map(resultView));
+        if (stop) {
+          const best = list(s.results).find((r) => r.analysis);
+          if (best) remember(`Exchange ${stack.subsystem} ${list(stack.steps).find((x) => x.originalName)?.originalName ?? stack.stackId}`, Object.fromEntries(best.analysis.fields.map((f) => [f.name, String(f.value)])));
+          else if (!list(s.results).length && !failed) live.append(h('p', { class: 'warn' }, 'This subsystem writes no analysis JSON. Open the Verifier, or wait for the export XML and use the Watcher tab.'));
+          return;
+        }
+      } catch (error) {
+        live.replaceChildren(errorBox(error));
+      }
+      await sleep(5000);
+    }
+  })();
+}
+
+// ---------------------------------------------------------------- ELO channel
+const ELO_STEPS = [['Container', 'metadata form Beleg'], ['Document', 'upload PDF/TIFF'], ['Map value', 'ACCOUNTING_DATEV_DOCTYPE'], ['DX_STATUS', 'Start'], ['DocXtractor', 'in DX Verarbeitung'], ['Metadata', 'Done']];
+
+async function eloTab(view) {
+  const file = h('input', { type: 'file', accept: '.pdf,.tif,.tiff' });
+  const container = h('input', { value: 'Beleg' });
+  const documentMask = h('input', { value: 'Freie Eingabe' });
+  const docType = select(['INCOMING', 'OUTGOING']);
+  const output = h('div');
+  const queue = h('div');
+  const send = () => busy(output, async () => {
+    const [upload] = await readFiles(file);
+    if (!upload) throw new Error('Select a file first');
+    const sent = await api('/api/elo/send', { ...upload, containerMask: container.value, documentMask: documentMask.value, docType: docType.value });
+    const live = h('div');
+    output.replaceChildren(card(`ELO object ${sent.containerId}`, live, h('h3', {}, 'HTTP requests sent (reproducible with curl)'),
+      list(sent.trace).map((t, i) => h('details', {}, h('summary', {}, `${i + 1}. ${t.operation} -> HTTP ${t.status}${t.ms ? ` in ${t.ms} ms` : ''}`),
+        t.curl ? code(t.curl, 'bash') : h('code', {}, t.url), t.response !== undefined ? code(JSON.stringify(t.response, null, 2).slice(0, 4000), 'json') : null))));
+    const started = Date.now();
+    while (live.isConnected && Date.now() - started < 10 * 60_000) {
+      const object = await api(`/api/elo/object?id=${sent.containerId}`);
+      const status = object.fields.DX_STATUS ?? '';
+      const failed = /kann nicht|fehler|error/i.test(status);
+      const done = /^done$/i.test(status);
+      const step = done ? 5 : failed || /verarbeitung|importiert/i.test(status) ? 4 : 3;
+      live.replaceChildren(flow(ELO_STEPS, step, { failed, finished: done }),
+        h('p', {}, `DX_STATUS: ${status}. Waiting ${Math.round((Date.now() - started) / 1000)} s.`),
+        h('h3', {}, 'Metadata DocXtractor wrote to ELO'),
+        table(['Field', 'Value'], Object.entries(object.fields)));
+      if (done || failed) {
+        if (done) remember(`ELO ${upload.name}`, object.fields);
+        break;
+      }
+      await sleep(5000);
+    }
+  }, 'Creating the ELO objects...');
+  const showQueue = () => busy(queue, async () => {
+    const { objects } = await api(`/api/elo/queue?mask=${encodeURIComponent(container.value)}`);
+    queue.replaceChildren(table(['Object ID', 'Name', 'DX_STATUS', 'DX_DOC_CLASS'], objects.map((o) => [o.id, o.name, o.status, o.docClass])));
+  });
+  view.append(card('Send an invoice through ELO (Invoice4Datev, IX Importer)',
+    h('p', { class: 'hint' }, 'DocXtractor searches ELO for the metadata form below with DX_STATUS = Start. This creates real objects in the folder "DocXtractor Lab".'),
+    h('div', { class: 'row' }, field('Invoice', file), field('Container form', container), field('Document form', documentMask), field('DATEV document type', docType),
+      h('button', { class: 'primary', onclick: send }, 'Create in ELO and start')),
+    flow(ELO_STEPS, -1)), output, card('Objects with this form', h('button', { onclick: showQueue }, 'List'), queue));
+}
+
+// ---------------------------------------------------------------- Textreader
+async function ocrTab(view) {
+  const files = h('input', { type: 'file', multiple: true, accept: '.pdf,.tif,.tiff,.jpg,.jpeg,.png,.xml' });
+  const output = h('div');
+  const run = async () => {
+    const uploads = await readFiles(files);
+    output.replaceChildren();
+    for (const upload of uploads) {
+      const box = h('div');
+      output.append(card(upload.name, box));
+      await busy(box, async () => {
+        const result = await api('/api/ocr', upload);
+        remember(`Textreader ${upload.name}`, { 'text.characters': String(result.text.length) });
+        box.replaceChildren(flow([['Archive', `object ${result.documentId}`], ['Textreader', `${Math.round(result.waitedMs / 1000)} s`], ['Full text', `${result.text.length} characters`]], 2, { finished: true }),
+          h('button', { onclick: () => download(`${upload.name}.txt`, result.text) }, 'Download text'), h('pre', {}, result.text));
+      }, 'Archiving and waiting for the Textreader...');
+    }
+  };
+  view.append(card('ELO Textreader',
+    h('p', { class: 'hint' }, 'The file is archived in "DocXtractor Lab/Textreader"; the app then downloads the full text ELO Textreader produced. The Textreader returns plain text, not invoice fields.'),
+    h('div', { class: 'row' }, files, h('button', { class: 'primary', onclick: () => run() }, 'Extract text'))), output);
+}
+
+// ---------------------------------------------------------------- Test invoices
+async function waitForExchange(sample, note) {
+  const { sent } = await api('/api/send', { files: [{ name: sample.fileName, base64: sample.base64 }], subsystem: 'Invoice', category: 'Invoice' });
+  const stackId = sent[0].stackId;
+  const started = Date.now();
+  while (Date.now() - started < 6 * 60_000) {
+    const state = await api(`/api/stack?subsystem=Invoice&stackId=${stackId}`);
+    note(`${stackId}: ${state.state.phase}, ${Math.round((Date.now() - started) / 1000)} s`);
+    const result = list(state.results).find((r) => r.analysis);
+    if (result) return analysisValues(result.analysis);
+    if (state.state.phase.endsWith('error')) throw new Error(state.state.phase);
+    await sleep(5000);
+  }
+  throw new Error(`No result for ${stackId} after 6 minutes`);
+}
+
+async function waitForElo(sample, note) {
+  const sent = await api('/api/elo/send', { name: sample.fileName, base64: sample.base64, docType: 'INCOMING' });
+  const started = Date.now();
+  while (Date.now() - started < 6 * 60_000) {
+    const object = await api(`/api/elo/object?id=${sent.containerId}`);
+    const status = object.fields.DX_STATUS ?? '';
+    note(`object ${sent.containerId}: ${status}, ${Math.round((Date.now() - started) / 1000)} s`);
+    if (/^done$/i.test(status)) return object.fields;
+    if (/kann nicht|fehler|error/i.test(status)) throw new Error(status);
+    await sleep(5000);
+  }
+  throw new Error('No result from ELO after 6 minutes');
+}
+
+const ENGINES = {
+  docxtractor: { label: 'DocXtractor (Invoice, Exchange)', run: waitForExchange },
+  elo: { label: 'DocXtractor (Invoice4Datev, ELO)', run: waitForElo },
+  textreader: {
+    label: 'ELO Textreader',
+    run: async (sample, note) => {
+      note('archiving and waiting for the full text');
+      return (await api('/api/ocr', { name: sample.fileName, base64: sample.base64 })).text;
+    },
+  },
+};
+
+function downloadPdf(sample) {
+  const bytes = Uint8Array.from(atob(sample.base64), (c) => c.charCodeAt(0));
+  const type = sample.fileName.endsWith('.xml') ? 'application/xml' : 'application/pdf';
+  const link = h('a', { href: URL.createObjectURL(new Blob([bytes], { type })), download: sample.fileName });
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+function expectedView(sample) {
+  return h('details', {}, h('summary', {}, `Expected values of ${sample.fileName}`),
+    Object.entries(sample.expected).map(([engine, rows]) => h('div', {}, h('h3', {}, ENGINES[engine].label), table(['Field', 'Expected'], rows.map((r) => [r.field, r.expected])))));
+}
+
+async function testInvoices(view, format = 'pdf') {
+  const data = await api(`/api/samples?format=${format}`);
+  const formatSelect = select(['pdf', 'zugferd', 'xml'], format);
+  formatSelect.addEventListener('change', () => {
+    view.replaceChildren();
+    testInvoices(view, formatSelect.value).catch((error) => view.append(errorBox(error)));
+  });
+  const preview = h('div');
+  const checks = Object.entries(ENGINES).map(([key, engine]) => [key, h('input', { type: 'checkbox', checked: key !== 'elo' }), engine.label]);
+  const output = h('div');
+  const summaryBox = h('div');
+  const summary = [];
+  const draw = () => summaryBox.replaceChildren(h('h3', {}, 'Summary'), table(['Invoice', 'Engine', 'Matched', 'Score'],
+    summary.map((r) => [r.invoice, r.engine, r.matched, h('span', { class: r.percent === 100 ? 'ok' : r.percent >= 70 ? 'warn' : 'bad' }, r.score)])));
+
+  const runOne = async (sample, engine) => {
+    const progress = h('p', { class: 'hint' }, 'Starting...');
+    const box = card(`${sample.invoice.title}: ${ENGINES[engine].label}`, progress);
+    output.prepend(box);
+    const entry = { invoice: sample.fileName, engine: ENGINES[engine].label, matched: '', score: 'failed', percent: 0 };
+    try {
+      const actual = await ENGINES[engine].run(sample, (message) => { progress.textContent = message; });
+      const verdict = evaluate(sample.expected[engine], actual);
+      Object.assign(entry, { matched: `${verdict.matched} / ${verdict.total}`, score: `${verdict.percent} %`, percent: verdict.percent });
+      progress.textContent = `${verdict.matched} of ${verdict.total} expected values matched (${verdict.percent} %).`;
+      box.append(
+        table(['Field', 'Expected', 'Returned', 'Status'], verdict.rows.map((r) => [r.field, r.expected, r.actual, h('span', { class: r.status === 'match' ? 'ok' : r.status === 'mismatch' ? 'bad' : 'warn' }, r.status)]), (i) => (verdict.rows[i].status === 'match' ? '' : 'differs')),
+        typeof actual === 'string' ? h('details', {}, h('summary', {}, 'Full text returned'), h('pre', {}, actual)) : h('details', {}, h('summary', {}, 'All values returned'), code(JSON.stringify(actual, null, 2), 'json')));
+      remember(`${ENGINES[engine].label} ${sample.fileName}`, typeof actual === 'string' ? { 'text.matched': entry.matched } : Object.fromEntries(Object.entries(actual).map(([k, v]) => [k, String(v)])));
+    } catch (error) {
+      progress.replaceWith(errorBox(error));
+    }
+    summary.push(entry);
+    draw();
+  };
+
+  let running = false;
+  const runSuite = async (samples) => {
+    const engines = checks.filter(([, box]) => box.checked).map(([key]) => key);
+    if (running || !engines.length) return;
+    running = true;
+    try {
+      for (const sample of samples) {
+        for (const engine of engines) await runOne(sample, engine);
+      }
+    } finally {
+      running = false;
+    }
+  };
+
+  const sampleRows = data.samples.map((sample) => [
+    sample.invoice.title, sample.invoice.number, sample.invoice.date, `${sample.invoice.vendor.name}${sample.invoice.vendor.known ? ' (known)' : ''}`,
+    sample.invoice.totals.gross.toFixed(2), sample.invoice.purpose,
+    h('span', {}, h('button', { onclick: () => preview.replaceChildren(documentViewer({ name: sample.fileName, base64: sample.base64 })) }, 'View'), ' ',
+      h('button', { onclick: () => downloadPdf(sample) }, 'Download'), ' ', h('button', { onclick: () => runSuite([sample]) }, 'Run')),
+  ]);
+
+  const vendor = h('select', {}, data.vendors.map((v) => h('option', { value: v.key }, `${v.name}${v.known ? ' (known)' : ''}`)));
+  const rate = select(['19', '7', '0', 'mixed'], '19');
+  const items = h('input', { type: 'number', min: 1, max: 20, value: 4, style: 'width:80px' });
+  const daysAgo = h('input', { type: 'number', min: 0, max: 60, value: 3, style: 'width:80px' });
+  const seed = h('input', { type: 'number', min: 1, value: Math.floor(Math.random() * 9000) + 1000, style: 'width:100px' });
+  const number = h('input', { placeholder: 'automatic' });
+  const credit = h('input', { type: 'checkbox' });
+  const generated = h('div');
+  const generate = () => busy(generated, async () => {
+    const sample = await api('/api/generate', {
+      vendor: vendor.value, rate: rate.value === 'mixed' ? 'mixed' : Number(rate.value), items: items.value,
+      daysAgo: daysAgo.value, seed: seed.value, number: number.value, creditNote: credit.checked, format: formatSelect.value,
+    });
+    generated.replaceChildren(h('p', {}, h('code', {}, sample.fileName), ` dated ${sample.invoice.date}, gross ${sample.invoice.totals.gross.toFixed(2)} EUR`),
+      h('div', { class: 'row' }, h('button', { onclick: () => downloadPdf(sample) }, 'Download'),
+        h('button', { onclick: () => preview.replaceChildren(documentViewer({ name: sample.fileName, base64: sample.base64 })) }, 'View'),
+        h('button', { class: 'primary', onclick: () => runSuite([sample]) }, 'Test with the selected engines'),
+        h('button', { onclick: () => { seed.value = Number(seed.value) + 1; generate(); } }, 'Another one')),
+      expectedView(sample));
+  });
+
+  view.append(
+    card('Engines and format', h('div', { class: 'row' }, field('Invoice format (also used by the generator)', formatSelect), checks.map(([, box, label]) => h('label', {}, label, box))), h('p', { class: 'hint' }, 'The demo license allows 50 pages per day and every DocXtractor run uses pages. The ELO engine and the Textreader both create objects in the repository.')),
+    card('Five reference invoices (dates are relative to today)', table(['Case', 'Number', 'Date', 'Vendor', 'Gross EUR', 'What it checks', ''], sampleRows),
+      h('button', { class: 'primary', onclick: () => runSuite(data.samples) }, 'Run all five'), data.samples.map(expectedView)),
+    card('Invoice generator', h('div', { class: 'row' }, field('Vendor', vendor), field('VAT', rate), field('Line items', items), field('Days ago', daysAgo), field('Seed', seed), field('Invoice number', number), field('Credit note', credit),
+      h('button', { onclick: generate }, 'Generate')), generated),
+    card('Viewer', preview),
+    card('Results', summaryBox, output));
+}
+
+// ---------------------------------------------------------------- Workflows
+async function workflows(view) {
+  const output = h('div');
+  const scan = () => busy(output, async () => {
+    const data = await api('/api/elo/integration');
+    const buttonTable = (rows) => table(['Ribbon tab', 'Button', 'Group', 'Action definition', 'Creates form', 'Starts workflow'], rows.map((b) => [b.tab, b.button, b.group, b.action, b.createsForm, b.startsWorkflow]));
+    const diagrams = [];
+    output.replaceChildren(
+      h('p', {}, `Scanned ${data.scanned.forms} storage forms, ${data.scanned.workflowTemplates} workflow templates and ${data.scanned.buttons} ribbon buttons.`),
+      ...list(data.warnings).map((w) => h('p', { class: 'warn' }, w)),
+      card('Storage forms with DocXtractor fields', table(['Form', 'Fields', 'Documents', 'Folders'], list(data.forms).map((f) => [f.name, list(f.fields).join(', '), f.forDocuments ? 'yes' : 'no', f.forFolders ? 'yes' : 'no']))),
+      card(`Workflow templates that talk to DocXtractor or OCR (${list(data.workflows).length})`, list(data.workflows).map((w) => {
+        const diagram = h('div', { class: 'mermaid' }, w.diagram);
+        const details = h('details', {}, h('summary', {}, `${w.name}: ${list(w.dxNodes).length} of ${w.nodeCount} nodes involved`),
+          h('p', {}, list(w.calledBy).length ? `Referenced by: ${list(w.calledBy).join(', ')}` : 'No other template references this one.'),
+          table(['Node', 'Name', 'Role', 'Configuration'], list(w.dxNodes).map((n) => [n.id, n.name, n.role, n.config])),
+          h('p', { class: 'hint' }, 'Highlighted nodes are the ones listed above.'), diagram);
+        diagrams.push([details, diagram]);
+        return details;
+      })),
+      card('Ribbon buttons of the related solutions', buttonTable(list(data.buttons).filter((b) => b.related)),
+        h('details', {}, h('summary', {}, 'All ribbon buttons'), buttonTable(list(data.buttons)))));
+    for (const [details, node] of diagrams) {
+      details.addEventListener('toggle', () => { if (details.open) drawDiagram(node); }, { once: true });
+    }
+  }, 'Reading storage forms, workflow templates and action definitions...');
+  view.append(card('How does ELO hand documents to DocXtractor?', h('p', { class: 'hint' }, 'Read-only scan of the connected repository. Buttons defined by client scripts instead of action definitions are not detected.'),
+    h('button', { class: 'primary', onclick: scan }, 'Scan the repository')), output);
+}
+
+// ---------------------------------------------------------------- Viewer
+async function viewerTab(view) {
+  const file = h('input', { type: 'file', accept: '.pdf,.xml' });
+  const output = h('div');
+  file.addEventListener('change', () => busy(output, async () => {
+    const [upload] = await readFiles(file);
+    if (upload) output.replaceChildren(documentViewer(upload));
+  }));
+  view.append(card('Invoice viewer', h('p', { class: 'hint' }, 'Opens PDF, electronic invoice XML (CII or UBL) and ZUGFeRD PDFs. The file stays in your browser.'), file), card('', output));
+}
+
+// ---------------------------------------------------------------- Simulator
+function formatReport(title, report) {
+  const lists = ['missingFields', 'unknownFields', 'missingTables', 'missingColumns', 'wrongTypes'].filter((key) => list(report[key]).length);
+  return h('div', {}, h('p', { class: report.valid ? 'ok' : 'bad' }, `${title}: ${report.valid ? 'complete' : 'incomplete'} (${report.presentFields} of ${report.requiredFields} required fields present)`),
+    lists.map((key) => h('details', {}, h('summary', {}, `${key}: ${list(report[key]).length}`), h('p', {}, list(report[key]).join(', ')))));
+}
+
+async function simulatorTab(view) {
+  const state = await api('/api/sim');
+  const provider = h('select', {}, Object.entries(state.providers).map(([key, p]) => h('option', { value: key }, p.label)));
+  provider.value = state.provider;
+  const model = h('input', { value: state.model, placeholder: 'model name', size: 24 });
+  const baseUrl = h('input', { value: state.baseUrl, placeholder: 'default', size: 28 });
+  const apiKey = h('input', { type: 'password', placeholder: state.keySet ? 'key configured' : 'API key', size: 24 });
+  const documentType = select(state.documentTypes, state.documentType);
+  const note = h('div');
+  const hints = () => {
+    const p = state.providers[provider.value];
+    model.placeholder = p.model || 'model name';
+    baseUrl.placeholder = p.baseUrl || 'not used';
+  };
+  provider.addEventListener('change', hints);
+  hints();
+  const save = () => api('/api/sim/config', { provider: provider.value, model: model.value, baseUrl: baseUrl.value, apiKey: apiKey.value, documentType: documentType.value });
+  const file = h('input', { type: 'file', accept: '.pdf,.xml' });
+  const result = h('div');
+  const test = () => busy(result, async () => {
+    const [upload] = await readFiles(file);
+    if (!upload) throw new Error('Select a PDF or XML file');
+    await save();
+    const data = await api('/api/sim/extract', upload);
+    const json = JSON.stringify(data.analysis);
+    const filled = Object.values(data.analysis.data.analyseresult.fields).filter((f) => f.value !== '');
+    result.replaceChildren(
+      h('p', {}, `Provider ${data.provider}, ${data.documentType}, ${data.ms} ms, ${filled.length} fields filled.`),
+      formatReport('What the provider returned', data.modelFormat), formatReport('Final DocXtractor-format result', data.resultFormat),
+      table(['Field', 'Value'], filled.map((f) => [f.name, String(f.value)])),
+      h('details', {}, h('summary', {}, 'Complete result JSON'), h('button', { onclick: () => download('simulated-result.json', pretty(json)) }, 'Download'), code(pretty(json), 'json')),
+      h('details', {}, h('summary', {}, 'Source document'), documentViewer(upload)));
+    remember(`Simulator ${data.provider} ${upload.name}`, Object.fromEntries(filled.map((f) => [f.name, String(f.value)])));
+  }, 'Extracting...');
+  const prompt = h('div');
+  const activate = (type) => busy(note, async () => {
+    if (type === 'simulator') await save();
+    const answer = await api('/api/target', type === 'simulator' ? { type } : { type: 'vm', name: (await api('/api/config')).vmName });
+    note.replaceChildren(h('p', { class: 'ok' }, type === 'simulator' ? `All tabs now talk to the simulator (Exchange, ELO and Textreader). IX base URL: ${answer.eloUrl}` : 'All tabs now talk to the real system again.'));
+    await refreshHealth();
+  });
+  view.append(
+    card('Simulator of DocXtractor and the Textreader',
+      h('p', { class: 'hint' }, 'It implements the Exchange directory protocol and the part of the Indexserver REST API this app uses, and answers in the DocXtractor result format. With an LLM provider the whole document is sent to that provider: use test documents unless you are allowed to send real ones.'),
+      h('div', { class: 'row' }, field('Provider', provider), field('Model', model), field('Base URL', baseUrl), field('API key (kept in server memory)', apiKey), field('Document type', documentType),
+        h('button', { onclick: () => busy(note, async () => { await save(); note.replaceChildren(h('p', { class: 'ok' }, 'Settings saved for this server session.')); }) }, 'Save')),
+      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => activate('simulator') }, 'Use the simulator as target'), h('button', { onclick: () => activate('real') }, 'Back to the real system')), note),
+    card('Try an extraction', h('div', { class: 'row' }, file, h('button', { class: 'primary', onclick: test }, 'Extract')), result),
+    card('Prompt sent to the LLM', h('button', { onclick: () => busy(prompt, async () => { const data = await api(`/api/sim/prompt?type=${documentType.value}`); prompt.replaceChildren(h('pre', {}, data.prompt)); }) }, 'Show prompt'), prompt));
+}
+
+// ---------------------------------------------------------------- Watcher
+async function watcher(view) {
+  const events = h('div');
+  const stacks = h('div');
+  const detail = h('div');
+  const toggle = h('button', { class: 'primary' }, 'Start watching');
+  const known = new Map();
+  let active = false;
+  let first = true;
+  const open = (s) => busy(detail, async () => {
+    const query = `subsystem=${encodeURIComponent(s.subsystem)}&stackId=${encodeURIComponent(s.stackId)}`;
+    const full = await api(`/api/stack?${query}`);
+    const note = h('div');
+    detail.replaceChildren(card(`${s.subsystem} / ${s.stackId}`,
+      h('p', {}, h('code', {}, full.directory)),
+      h('button', { onclick: () => busy(note, async () => { const c = await api('/api/capture', s); note.replaceChildren(h('p', { class: 'ok' }, `Sample saved: ${c.folder} (${c.saved.length} files)`)); }) }, 'Capture as local sample'), note,
+      table(['File', 'Bytes', 'Time'], list(full.files).map((f) => [f.name, f.bytes, f.time])),
+      full.importXml ? [h('h3', {}, 'import.xml as the sender wrote it'), code(full.importXml, 'xml')] : h('p', { class: 'hint' }, 'No import.xml: stacks created by an importer inside DocXtractor (IX Importer, mail, ELO Flows) have none.'),
+      list(full.results).map(resultView)));
+  });
+  const poll = async () => {
+    while (active && toggle.isConnected) {
+      try {
+        const snapshot = await api('/api/watch?limit=30');
+        for (const s of list(snapshot.stacks)) {
+          const key = `${s.subsystem}/${s.stackId}`;
+          const signature = `${s.state}|${list(s.files).length}`;
+          if (!first && known.get(key) !== signature) {
+            events.prepend(h('p', {}, h('span', { class: 'log-time' }, `${new Date().toLocaleTimeString()} `), known.has(key) ? 'changed ' : 'new ', h('code', {}, key), ` state=${s.state || 'no trigger'} files=${list(s.files).length}`));
+          }
+          known.set(key, signature);
+        }
+        first = false;
+        stacks.replaceChildren(table(['Subsystem', 'Stack', 'State', 'Files', 'Time', ''], list(snapshot.stacks).map((s) => [s.subsystem, s.stackId, s.state || 'no trigger', list(s.files).length, s.time, h('button', { onclick: () => open(s) }, 'Inspect')])));
+      } catch (error) {
+        stacks.replaceChildren(errorBox(error));
+      }
+      await sleep(4000);
+    }
+  };
+  toggle.addEventListener('click', () => {
+    active = !active;
+    toggle.textContent = active ? 'Stop watching' : 'Start watching';
+    if (active) poll();
+  });
+  view.append(card('Watch the Exchange directories', h('p', { class: 'hint' }, 'Send an invoice from the real ELO application while this runs: you will see the stack it creates, its import.xml and every state change. Polling every 4 s can miss states shorter than that.'), toggle, h('h3', {}, 'Events'), events), card('Latest stacks', stacks), detail);
+}
+
+// ---------------------------------------------------------------- Compare
+async function compare(view) {
+  if (!runs.length) {
+    view.append(card('Compare results', h('p', { class: 'hint' }, 'No results yet. Run a test in another tab; results stay here until the page is reloaded.')));
+    return;
+  }
+  const shown = runs.slice(0, 5);
+  const names = [...new Set(shown.flatMap((r) => Object.keys(r.values)))].sort();
+  const differs = names.map((n) => new Set(shown.map((r) => r.values[n] ?? '')).size > 1);
+  view.append(card('Compare the last runs', h('p', { class: 'hint' }, 'Highlighted rows differ. Exchange results use DocXtractor field names (INV_*), ELO results use metadata names (ACCOUNTING_*).'),
+    table(['Field', ...shown.map((r) => r.label)], names.map((n) => [n, ...shown.map((r) => r.values[n] ?? '')]), (i) => (shown.length > 1 && differs[i] ? 'differs' : ''))));
+}
+
+// ---------------------------------------------------------------- Database
+async function database(view) {
+  const config = await api('/api/config');
+  const server = h('input', { value: config.dbServer });
+  const user = h('input', { value: config.dbUser });
+  const password = h('input', { type: 'password', placeholder: config.dbPasswordSet ? 'stored in .env' : '' });
+  const databases = h('div');
+  const tables = h('div');
+  const rows = h('div');
+  const query = (extra) => api('/api/db', { server: server.value, user: user.value, password: password.value, ...extra });
+  const showRows = (db, name) => busy(rows, async () => {
+    const data = await query({ database: db, table: name, limit: 100 });
+    rows.replaceChildren(h('h3', {}, `${db} / ${name}: ${list(data.rows).length} of ${data.total} rows`), table(list(data.columns), list(data.rows).map((r) => list(r))));
+  });
+  const showTables = (db) => busy(tables, async () => {
+    const data = await query({ database: db });
+    rows.replaceChildren();
+    tables.replaceChildren(h('h3', {}, `Tables of ${db}`), table(['Table', 'Rows', ''], list(data.tables).map((t) => [`${t.schema}.${t.table}`, t.rows, h('button', { onclick: () => showRows(db, `${t.schema}.${t.table}`) }, 'Show')])));
+  });
+  const connect = () => busy(databases, async () => {
+    const data = await query({});
+    databases.replaceChildren(table(['Database', 'Access', ''], list(data.databases).map((d) => [d.name, h('span', { class: d.access ? 'ok' : 'bad' }, d.access ? 'yes' : 'no access for this login'), d.access ? h('button', { onclick: () => showTables(d.name) }, 'Tables') : ''])));
+  });
+  view.append(card('SQL Server (read-only)', h('p', { class: 'hint' }, 'Only SELECT statements built by the app are executed. Columns that look like passwords are masked. See the documentation for what each DocXtractor database holds.'),
+    h('div', { class: 'row' }, field('Server', server), field('User', user), field('Password', password), h('button', { class: 'primary', onclick: connect }, 'Connect')), databases), card('', tables, rows));
+}
+
+// ---------------------------------------------------------------- License
+async function license(view) {
+  const current = h('div');
+  const candidate = h('div');
+  const file = h('input', { type: 'file', accept: '.xml' });
+  const describe = (l) => h('div', {},
+    h('p', {}, l.fileName ? h('code', {}, l.fileName) : null, ' ', h('span', { class: 'badge' }, `${l.product} ${l.type}`), l.daysLeft !== undefined ? h('span', { class: `badge ${l.daysLeft > 30 ? 'ok' : 'bad'}` }, `${l.daysLeft} days left`) : null),
+    table(['Property', 'Value'], [['Customer', `${l.customer} (${l.customerNumber})`], ['Key', l.key], ['Valid from', l.starts], ['Expires', l.expires], ['Signature present', l.signed ? 'yes' : 'no']]),
+    h('h3', {}, 'Limits'), table(['Limit', 'Value'], list(l.limits).map((x) => [x.name, x.value])),
+    h('details', {}, h('summary', {}, `Active features (${list(l.features).length})`), h('ul', {}, list(l.features).map((x) => h('li', {}, x)))));
+  const load = () => busy(current, async () => {
+    const data = await api('/api/license');
+    current.replaceChildren(h('p', {}, h('code', {}, data.directory)), ...list(data.licenses).map(describe));
+  });
+  const inspect = () => busy(candidate, async () => {
+    const [upload] = await readFiles(file);
+    if (!upload) throw new Error('Select a license file');
+    const data = await api('/api/license/inspect', upload);
+    const problems = list(data.problems);
+    const confirmation = h('input', { placeholder: 'Type INSTALL' });
+    const note = h('div');
+    candidate.replaceChildren(describe(data.candidate),
+      ...problems.map((p) => h('p', { class: 'bad' }, p)),
+      problems.length ? h('p', {}, 'This file cannot be installed.') : h('div', { class: 'row' }, confirmation,
+        h('button', {
+          onclick: async (event) => {
+            const button = event.target;
+            button.disabled = true;
+            await busy(note, async () => {
+              const r = await api('/api/license/install', { base64: upload.base64, fileName: upload.name, confirm: confirmation.value, hostId: data.hostId });
+              note.replaceChildren(h('p', { class: 'ok' }, `Installed. Previous license saved in ${r.backup}. Restart CoordinatorKernel to load it.`));
+              load();
+            });
+            button.disabled = false;
+          },
+        }, `Replace the license on ${data.hostId}`),
+        h('button', {
+          onclick: async (event) => {
+            if (!window.confirm(`Restart CoordinatorKernel on ${data.hostId}? Processing stops for a few minutes.`)) return;
+            const button = event.target;
+            button.disabled = true;
+            await busy(note, async () => {
+              const r = await api('/api/restart', { confirm: 'RESTART', hostId: data.hostId });
+              note.replaceChildren(h('p', {}, `CoordinatorKernel: ${r.status}`));
+            }, 'Restarting, this takes a few minutes...');
+            button.disabled = false;
+          },
+        }, 'Restart CoordinatorKernel')),
+      note);
+  });
+  view.append(card('Installed license', h('p', { class: 'hint' }, 'The signature is verified by DocXtractor at start-up, not by this app.'), current),
+    card('Check or replace', h('div', { class: 'row' }, file, h('button', { onclick: inspect }, 'Check file')), candidate));
+  load();
+}
+
+// ---------------------------------------------------------------- Logs
+function colorLog(line, needle) {
+  const level = /(\d[EF]\d\d:\d\d:\d\d)|error|fehler|exception|assert/i.test(line) ? 'log-error' : /\dW\d\d:\d\d:\d\d|warn/i.test(line) ? 'log-warn' : '';
+  let html = escapeHtml(line).replace(/(\d\d:\d\d:\d\d(\.\d+)?|\d{4}-\d\d-\d\dT[\d:]+)/g, '<span class="log-time">$1</span>');
+  if (needle) {
+    const pattern = new RegExp(escapeHtml(needle).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    html = html.split(/(<[^>]+>)/).map((part) => (part.startsWith('<') ? part : part.replace(pattern, '<mark>$&</mark>'))).join('');
+  }
+  return `<span class="${level}">${html}</span>`;
+}
+
+async function logs(view) {
+  const files = select([]);
+  const filter = h('input', { placeholder: 'Text filter, e.g. error or a stack ID' });
+  const lines = h('input', { type: 'number', value: 300, min: 50, max: 2000, style: 'width:90px' });
+  const content = h('div');
+  const events = h('div');
+  const levels = h('div');
+  const read = () => busy(content, async () => {
+    const data = await api(`/api/logs?file=${encodeURIComponent(files.value)}&lines=${lines.value}&filter=${encodeURIComponent(filter.value)}`);
+    content.replaceChildren(h('pre', { html: list(data.lines).map((l) => colorLog(l, filter.value)).join('\n') || 'No matching lines' }));
+  });
+  view.append(card('Component logs', h('div', { class: 'row' }, field('Log file', files), field('Filter', filter), field('Lines', lines), h('button', { class: 'primary', onclick: read }, 'Show')), content),
+    card('Windows events from smartFIX', events), card('Log level per component (System\\Config\\Components.cfg)', h('p', { class: 'hint' }, 'NoLog writes nothing. DetailTS writes a .sfl file per component start; they grow quickly.'), levels));
+  await busy(events, async () => {
+    const data = await api('/api/logs');
+    files.replaceChildren(...list(data.files).map((f) => h('option', { value: f.file }, `${f.file} (${Math.round(f.bytes / 1024)} KB, ${f.time})`)));
+    events.replaceChildren(h('pre', { html: list(data.events).map((e) => colorLog(`${e.time} ${e.level} ${e.text}`)).join('\n') }));
+    levels.replaceChildren(table(['Component', 'Log level'], list(data.logging).map((l) => [l.component, l.level])));
+  });
+}
+
+// ---------------------------------------------------------------- Documentation
+let diagramCount = 0;
+
+async function drawDiagram(node) {
+  diagramCount += 1;
+  try {
+    window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral' });
+    const { svg } = await window.mermaid.render(`lab-diagram-${diagramCount}`, node.textContent);
+    node.innerHTML = svg;
+  } catch (error) {
+    node.prepend(errorBox(error));
+  }
+}
+
+async function docs(view) {
+  const body = h('div', { class: 'markdown' });
+  const load = (lang) => busy(body, async () => {
+    const data = await api(`/api/doc?lang=${lang}`);
+    body.innerHTML = renderMarkdown(data.markdown);
+    // One diagram at a time with an explicit ID: batch rendering can reuse IDs and overlap them.
+    for (const node of body.querySelectorAll('.mermaid')) await drawDiagram(node);
+  });
+  view.append(card('', h('div', { class: 'row' }, [['en', 'English'], ['es', 'Español'], ['de', 'Deutsch']].map(([lang, name]) => h('button', { onclick: () => load(lang) }, name))), body));
+  load('es');
+}
+
+// ---------------------------------------------------------------- Shell
+const TABS = [['Connection', overview], ['Exchange folder', exchange], ['ELO / DATEV', eloTab], ['Textreader', ocrTab], ['Test invoices', testInvoices],['Viewer', viewerTab], ['Simulator', simulatorTab], ['Workflows', workflows], ['Watcher', watcher],['Compare', compare], ['Database', database], ['License', license], ['Logs', logs], ['Documentation', docs]];
+// Each tab is built once and kept, so running tests continue while another tab is open.
+const panes = new Map();
+
+function openTab(index) {
+  const [name, render] = TABS[index];
+  const view = document.getElementById('view');
+  for (const pane of panes.values()) pane.hidden = true;
+  let pane = panes.get(name);
+  if (!pane || name === 'Compare') {
+    pane?.remove();
+    pane = h('div');
+    panes.set(name, pane);
+    view.append(pane);
+    render(pane).catch((error) => pane.append(errorBox(error)));
+  }
+  pane.hidden = false;
+  [...document.querySelectorAll('#tabs button')].forEach((b, i) => b.classList.toggle('active', i === index));
+}
+
+async function refreshHealth() {
+  const box = document.getElementById('health');
+  try {
+    const [config, status] = await Promise.all([api('/api/config'), api('/api/status')]);
+    const coordinator = list(status.services).find((s) => s.name === 'smartFIX CoordinatorKernel');
+    box.replaceChildren(h('span', {}, `Target: ${config.target.name ?? 'local machine'}`),
+      h('span', { class: coordinator?.status === 'Running' ? 'ok' : 'bad' }, `● CoordinatorKernel ${coordinator?.status ?? 'not found'}`));
+  } catch (error) {
+    box.replaceChildren(h('span', { class: 'bad' }, `● ${error.message}`));
+  }
+}
+
+document.getElementById('tabs').append(...TABS.map(([name], i) => h('button', { onclick: () => openTab(i) }, name)));
+// "#documentation" opens that tab directly.
+const fromHash = TABS.findIndex(([name]) => name.toLowerCase() === decodeURIComponent(location.hash.slice(1)).toLowerCase());
+openTab(Math.max(fromHash, 0));
+refreshHealth();
+setInterval(refreshHealth, 30_000);

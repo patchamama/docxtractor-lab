@@ -1,0 +1,348 @@
+{
+  "invoice": {
+    "id": "case-4",
+    "title": "Many line items, four-digit totals",
+    "purpose": "Table extraction and thousands separators.",
+    "creditNote": false,
+    "number": "AW2026-7731",
+    "currency": "EUR",
+    "date": "2026-11-22",
+    "deliveryDate": "2026-11-20",
+    "dueDate": "2026-12-13",
+    "dueDays": 21,
+    "vendor": {
+      "name": "Alpenwerk Technik AG",
+      "street": "Isarstraße 8",
+      "zip": "83646",
+      "city": "Bad Tölz",
+      "vatId": "DE298765431",
+      "taxNo": "139/118/70022",
+      "bank": "70054306",
+      "account": "0055012345",
+      "bic": "BYLADEM1WOR",
+      "iban": "DE67700543060055012345"
+    },
+    "recipient": {
+      "name": "Contelo GmbH",
+      "street": "Europaallee 5",
+      "zip": "66113",
+      "city": "Saarbrücken",
+      "vatId": "DE123456987"
+    },
+    "items": [
+      {
+        "position": 1,
+        "article": "A-1001",
+        "description": "Monitor 27 Zoll",
+        "quantity": 1,
+        "price": 219,
+        "rate": 19,
+        "total": 219
+      },
+      {
+        "position": 2,
+        "article": "A-1002",
+        "description": "Tastatur kabellos",
+        "quantity": 2,
+        "price": 49.9,
+        "rate": 19,
+        "total": 99.8
+      },
+      {
+        "position": 3,
+        "article": "A-1003",
+        "description": "Maus ergonomisch",
+        "quantity": 3,
+        "price": 34.5,
+        "rate": 19,
+        "total": 103.5
+      },
+      {
+        "position": 4,
+        "article": "A-1004",
+        "description": "Dockingstation USB-C",
+        "quantity": 1,
+        "price": 139,
+        "rate": 19,
+        "total": 139
+      },
+      {
+        "position": 5,
+        "article": "A-1005",
+        "description": "Headset Stereo",
+        "quantity": 2,
+        "price": 79,
+        "rate": 19,
+        "total": 158
+      },
+      {
+        "position": 6,
+        "article": "A-1006",
+        "description": "Netzwerkkabel 5 m",
+        "quantity": 3,
+        "price": 8.4,
+        "rate": 19,
+        "total": 25.2
+      },
+      {
+        "position": 7,
+        "article": "B-2001",
+        "description": "Kopierpapier A4 Karton",
+        "quantity": 1,
+        "price": 28.75,
+        "rate": 19,
+        "total": 28.75
+      },
+      {
+        "position": 8,
+        "article": "B-2002",
+        "description": "Aktenordner 10er Pack",
+        "quantity": 2,
+        "price": 19.9,
+        "rate": 19,
+        "total": 39.8
+      },
+      {
+        "position": 9,
+        "article": "B-2003",
+        "description": "Fachbuch Archivierung",
+        "quantity": 3,
+        "price": 42.8,
+        "rate": 19,
+        "total": 128.4
+      },
+      {
+        "position": 10,
+        "article": "C-3001",
+        "description": "Wartung Serverraum",
+        "quantity": 1,
+        "price": 480,
+        "rate": 19,
+        "total": 480
+      },
+      {
+        "position": 11,
+        "article": "C-3002",
+        "description": "Montagestunde Techniker",
+        "quantity": 2,
+        "price": 85,
+        "rate": 19,
+        "total": 170
+      },
+      {
+        "position": 12,
+        "article": "C-3003",
+        "description": "Anfahrtspauschale",
+        "quantity": 3,
+        "price": 65,
+        "rate": 19,
+        "total": 195
+      }
+    ],
+    "totals": {
+      "taxes": [
+        {
+          "rate": 19,
+          "net": 1786.45,
+          "tax": 339.43
+        }
+      ],
+      "net": 1786.45,
+      "tax": 339.43,
+      "gross": 2125.88
+    }
+  },
+  "expected": {
+    "docxtractor": [
+      {
+        "field": "INV_NUMBER",
+        "expected": "AW2026-7731",
+        "kind": "code"
+      },
+      {
+        "field": "INV_DATE",
+        "expected": "2026-11-22",
+        "kind": "date"
+      },
+      {
+        "field": "INV_DELIVERY_DATE",
+        "expected": "2026-11-20",
+        "kind": "date"
+      },
+      {
+        "field": "INV_AMOUNT",
+        "expected": 2125.88,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_CURRENCY",
+        "expected": "EUR",
+        "kind": "text"
+      },
+      {
+        "field": "INV_CREDIT_NOTE",
+        "expected": 0,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_NET_AMOUNT1",
+        "expected": 1786.45,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_TAX_RATE1",
+        "expected": 19,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_TAX_AMOUNT1",
+        "expected": 339.43,
+        "kind": "amount"
+      },
+      {
+        "field": "VE_NAME",
+        "expected": "Alpenwerk Technik AG",
+        "kind": "text"
+      },
+      {
+        "field": "VE_STREET",
+        "expected": "Isarstraße 8",
+        "kind": "text"
+      },
+      {
+        "field": "VE_ZIPCODE",
+        "expected": "83646",
+        "kind": "code"
+      },
+      {
+        "field": "VE_CITY",
+        "expected": "Bad Tölz",
+        "kind": "text"
+      },
+      {
+        "field": "VE_VAT_ID_NO",
+        "expected": "DE298765431",
+        "kind": "code"
+      },
+      {
+        "field": "VE_IBAN",
+        "expected": "DE67700543060055012345",
+        "kind": "code"
+      },
+      {
+        "field": "RE_NAME",
+        "expected": "Contelo GmbH",
+        "kind": "text"
+      },
+      {
+        "field": "InvoiceItems (rows)",
+        "expected": 12,
+        "kind": "amount"
+      }
+    ],
+    "elo": [
+      {
+        "field": "ACCOUNTING_NUMBER",
+        "expected": "AW2026-7731",
+        "kind": "code"
+      },
+      {
+        "field": "ACCOUNTING_DATE",
+        "expected": "2026-11-22",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_DUE_DATE",
+        "expected": "2026-12-13",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_DELIVERY_DATE",
+        "expected": "2026-11-20",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_NET_AMOUNT",
+        "expected": 1786.45,
+        "kind": "amount"
+      },
+      {
+        "field": "ACCOUNTING_TOTAL_AMOUNT",
+        "expected": 2125.88,
+        "kind": "amount"
+      },
+      {
+        "field": "ACCOUNTING_CURRENCY_CODE",
+        "expected": "EUR",
+        "kind": "text"
+      }
+    ],
+    "textreader": [
+      {
+        "field": "Invoice number",
+        "expected": "AW2026-7731",
+        "kind": "contains"
+      },
+      {
+        "field": "Invoice date",
+        "expected": "22.11.2026",
+        "kind": "contains"
+      },
+      {
+        "field": "Delivery date",
+        "expected": "20.11.2026",
+        "kind": "contains"
+      },
+      {
+        "field": "Net total",
+        "expected": "1.786,45",
+        "kind": "contains"
+      },
+      {
+        "field": "Gross total",
+        "expected": "2.125,88",
+        "kind": "contains"
+      },
+      {
+        "field": "VAT 19 %",
+        "expected": "339,43",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor name",
+        "expected": "Alpenwerk Technik AG",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor street",
+        "expected": "Isarstraße 8",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor city",
+        "expected": "83646 Bad Tölz",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor VAT ID",
+        "expected": "DE298765431",
+        "kind": "contains"
+      },
+      {
+        "field": "IBAN",
+        "expected": "DE67700543060055012345",
+        "kind": "contains"
+      },
+      {
+        "field": "Recipient",
+        "expected": "Contelo GmbH",
+        "kind": "contains"
+      },
+      {
+        "field": "Last article",
+        "expected": "C-3003",
+        "kind": "contains"
+      }
+    ]
+  }
+}

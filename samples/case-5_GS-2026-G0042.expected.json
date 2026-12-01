@@ -1,0 +1,258 @@
+{
+  "invoice": {
+    "id": "case-5",
+    "title": "Credit note",
+    "purpose": "Document recognised as a credit note.",
+    "creditNote": true,
+    "number": "GS-2026-G0042",
+    "currency": "EUR",
+    "date": "2026-11-29",
+    "deliveryDate": "2026-11-27",
+    "dueDate": "2026-12-13",
+    "dueDays": 14,
+    "vendor": {
+      "name": "Grünstrom Service GmbH",
+      "street": "Lindenallee 3",
+      "zip": "04109",
+      "city": "Leipzig",
+      "vatId": "DE320987654",
+      "taxNo": "231/117/05530",
+      "bank": "86055592",
+      "account": "1100887766",
+      "bic": "WELADE8LXXX",
+      "iban": "DE04860555921100887766"
+    },
+    "recipient": {
+      "name": "Contelo GmbH",
+      "street": "Europaallee 5",
+      "zip": "66113",
+      "city": "Saarbrücken",
+      "vatId": "DE123456987"
+    },
+    "items": [
+      {
+        "position": 1,
+        "article": "C-3002",
+        "description": "Gutschrift Montagestunde",
+        "quantity": 2,
+        "price": 85,
+        "rate": 19,
+        "total": 170
+      },
+      {
+        "position": 2,
+        "article": "C-3003",
+        "description": "Gutschrift Anfahrtspauschale",
+        "quantity": 1,
+        "price": 65,
+        "rate": 19,
+        "total": 65
+      }
+    ],
+    "totals": {
+      "taxes": [
+        {
+          "rate": 19,
+          "net": 235,
+          "tax": 44.65
+        }
+      ],
+      "net": 235,
+      "tax": 44.65,
+      "gross": 279.65
+    }
+  },
+  "expected": {
+    "docxtractor": [
+      {
+        "field": "INV_NUMBER",
+        "expected": "GS-2026-G0042",
+        "kind": "code"
+      },
+      {
+        "field": "INV_DATE",
+        "expected": "2026-11-29",
+        "kind": "date"
+      },
+      {
+        "field": "INV_DELIVERY_DATE",
+        "expected": "2026-11-27",
+        "kind": "date"
+      },
+      {
+        "field": "INV_AMOUNT",
+        "expected": 279.65,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_CURRENCY",
+        "expected": "EUR",
+        "kind": "text"
+      },
+      {
+        "field": "INV_CREDIT_NOTE",
+        "expected": 1,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_NET_AMOUNT1",
+        "expected": 235,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_TAX_RATE1",
+        "expected": 19,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_TAX_AMOUNT1",
+        "expected": 44.65,
+        "kind": "amount"
+      },
+      {
+        "field": "VE_NAME",
+        "expected": "Grünstrom Service GmbH",
+        "kind": "text"
+      },
+      {
+        "field": "VE_STREET",
+        "expected": "Lindenallee 3",
+        "kind": "text"
+      },
+      {
+        "field": "VE_ZIPCODE",
+        "expected": "04109",
+        "kind": "code"
+      },
+      {
+        "field": "VE_CITY",
+        "expected": "Leipzig",
+        "kind": "text"
+      },
+      {
+        "field": "VE_VAT_ID_NO",
+        "expected": "DE320987654",
+        "kind": "code"
+      },
+      {
+        "field": "VE_IBAN",
+        "expected": "DE04860555921100887766",
+        "kind": "code"
+      },
+      {
+        "field": "RE_NAME",
+        "expected": "Contelo GmbH",
+        "kind": "text"
+      },
+      {
+        "field": "InvoiceItems (rows)",
+        "expected": 2,
+        "kind": "amount"
+      }
+    ],
+    "elo": [
+      {
+        "field": "ACCOUNTING_NUMBER",
+        "expected": "GS-2026-G0042",
+        "kind": "code"
+      },
+      {
+        "field": "ACCOUNTING_DATE",
+        "expected": "2026-11-29",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_DUE_DATE",
+        "expected": "2026-12-13",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_DELIVERY_DATE",
+        "expected": "2026-11-27",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_NET_AMOUNT",
+        "expected": 235,
+        "kind": "amount"
+      },
+      {
+        "field": "ACCOUNTING_TOTAL_AMOUNT",
+        "expected": 279.65,
+        "kind": "amount"
+      },
+      {
+        "field": "ACCOUNTING_CURRENCY_CODE",
+        "expected": "EUR",
+        "kind": "text"
+      }
+    ],
+    "textreader": [
+      {
+        "field": "Invoice number",
+        "expected": "GS-2026-G0042",
+        "kind": "contains"
+      },
+      {
+        "field": "Invoice date",
+        "expected": "29.11.2026",
+        "kind": "contains"
+      },
+      {
+        "field": "Delivery date",
+        "expected": "27.11.2026",
+        "kind": "contains"
+      },
+      {
+        "field": "Net total",
+        "expected": "235,00",
+        "kind": "contains"
+      },
+      {
+        "field": "Gross total",
+        "expected": "279,65",
+        "kind": "contains"
+      },
+      {
+        "field": "VAT 19 %",
+        "expected": "44,65",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor name",
+        "expected": "Grünstrom Service GmbH",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor street",
+        "expected": "Lindenallee 3",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor city",
+        "expected": "04109 Leipzig",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor VAT ID",
+        "expected": "DE320987654",
+        "kind": "contains"
+      },
+      {
+        "field": "IBAN",
+        "expected": "DE04860555921100887766",
+        "kind": "contains"
+      },
+      {
+        "field": "Recipient",
+        "expected": "Contelo GmbH",
+        "kind": "contains"
+      },
+      {
+        "field": "Last article",
+        "expected": "C-3003",
+        "kind": "contains"
+      }
+    ]
+  }
+}

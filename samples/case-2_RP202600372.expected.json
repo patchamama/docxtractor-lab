@@ -1,0 +1,267 @@
+{
+  "invoice": {
+    "id": "case-2",
+    "title": "Unknown vendor, 7 % VAT",
+    "purpose": "Shows what is read when the vendor is not in the master data.",
+    "creditNote": false,
+    "number": "RP202600372",
+    "currency": "EUR",
+    "date": "2026-11-25",
+    "deliveryDate": "2026-11-23",
+    "dueDate": "2026-12-25",
+    "dueDays": 30,
+    "vendor": {
+      "name": "Rheinpapier Handels KG",
+      "street": "Uferstraße 112",
+      "zip": "50996",
+      "city": "Köln",
+      "vatId": "DE176543298",
+      "taxNo": "219/5782/1043",
+      "bank": "37050198",
+      "account": "1900456712",
+      "bic": "COLSDE33XXX",
+      "iban": "DE11370501981900456712"
+    },
+    "recipient": {
+      "name": "Contelo GmbH",
+      "street": "Europaallee 5",
+      "zip": "66113",
+      "city": "Saarbrücken",
+      "vatId": "DE123456987"
+    },
+    "items": [
+      {
+        "position": 1,
+        "article": "B-2001",
+        "description": "Kopierpapier A4 Karton",
+        "quantity": 1,
+        "price": 28.75,
+        "rate": 7,
+        "total": 28.75
+      },
+      {
+        "position": 2,
+        "article": "B-2002",
+        "description": "Aktenordner 10er Pack",
+        "quantity": 2,
+        "price": 19.9,
+        "rate": 7,
+        "total": 39.8
+      },
+      {
+        "position": 3,
+        "article": "B-2003",
+        "description": "Fachbuch Archivierung",
+        "quantity": 3,
+        "price": 42.8,
+        "rate": 7,
+        "total": 128.4
+      }
+    ],
+    "totals": {
+      "taxes": [
+        {
+          "rate": 7,
+          "net": 196.95,
+          "tax": 13.79
+        }
+      ],
+      "net": 196.95,
+      "tax": 13.79,
+      "gross": 210.74
+    }
+  },
+  "expected": {
+    "docxtractor": [
+      {
+        "field": "INV_NUMBER",
+        "expected": "RP202600372",
+        "kind": "code"
+      },
+      {
+        "field": "INV_DATE",
+        "expected": "2026-11-25",
+        "kind": "date"
+      },
+      {
+        "field": "INV_DELIVERY_DATE",
+        "expected": "2026-11-23",
+        "kind": "date"
+      },
+      {
+        "field": "INV_AMOUNT",
+        "expected": 210.74,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_CURRENCY",
+        "expected": "EUR",
+        "kind": "text"
+      },
+      {
+        "field": "INV_CREDIT_NOTE",
+        "expected": 0,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_NET_AMOUNT1",
+        "expected": 196.95,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_TAX_RATE1",
+        "expected": 7,
+        "kind": "amount"
+      },
+      {
+        "field": "INV_TAX_AMOUNT1",
+        "expected": 13.79,
+        "kind": "amount"
+      },
+      {
+        "field": "VE_NAME",
+        "expected": "Rheinpapier Handels KG",
+        "kind": "text"
+      },
+      {
+        "field": "VE_STREET",
+        "expected": "Uferstraße 112",
+        "kind": "text"
+      },
+      {
+        "field": "VE_ZIPCODE",
+        "expected": "50996",
+        "kind": "code"
+      },
+      {
+        "field": "VE_CITY",
+        "expected": "Köln",
+        "kind": "text"
+      },
+      {
+        "field": "VE_VAT_ID_NO",
+        "expected": "DE176543298",
+        "kind": "code"
+      },
+      {
+        "field": "VE_IBAN",
+        "expected": "DE11370501981900456712",
+        "kind": "code"
+      },
+      {
+        "field": "RE_NAME",
+        "expected": "Contelo GmbH",
+        "kind": "text"
+      },
+      {
+        "field": "InvoiceItems (rows)",
+        "expected": 3,
+        "kind": "amount"
+      }
+    ],
+    "elo": [
+      {
+        "field": "ACCOUNTING_NUMBER",
+        "expected": "RP202600372",
+        "kind": "code"
+      },
+      {
+        "field": "ACCOUNTING_DATE",
+        "expected": "2026-11-25",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_DUE_DATE",
+        "expected": "2026-12-25",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_DELIVERY_DATE",
+        "expected": "2026-11-23",
+        "kind": "date"
+      },
+      {
+        "field": "ACCOUNTING_NET_AMOUNT",
+        "expected": 196.95,
+        "kind": "amount"
+      },
+      {
+        "field": "ACCOUNTING_TOTAL_AMOUNT",
+        "expected": 210.74,
+        "kind": "amount"
+      },
+      {
+        "field": "ACCOUNTING_CURRENCY_CODE",
+        "expected": "EUR",
+        "kind": "text"
+      }
+    ],
+    "textreader": [
+      {
+        "field": "Invoice number",
+        "expected": "RP202600372",
+        "kind": "contains"
+      },
+      {
+        "field": "Invoice date",
+        "expected": "25.11.2026",
+        "kind": "contains"
+      },
+      {
+        "field": "Delivery date",
+        "expected": "23.11.2026",
+        "kind": "contains"
+      },
+      {
+        "field": "Net total",
+        "expected": "196,95",
+        "kind": "contains"
+      },
+      {
+        "field": "Gross total",
+        "expected": "210,74",
+        "kind": "contains"
+      },
+      {
+        "field": "VAT 7 %",
+        "expected": "13,79",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor name",
+        "expected": "Rheinpapier Handels KG",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor street",
+        "expected": "Uferstraße 112",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor city",
+        "expected": "50996 Köln",
+        "kind": "contains"
+      },
+      {
+        "field": "Vendor VAT ID",
+        "expected": "DE176543298",
+        "kind": "contains"
+      },
+      {
+        "field": "IBAN",
+        "expected": "DE11370501981900456712",
+        "kind": "contains"
+      },
+      {
+        "field": "Recipient",
+        "expected": "Contelo GmbH",
+        "kind": "contains"
+      },
+      {
+        "field": "Last article",
+        "expected": "B-2003",
+        "kind": "contains"
+      }
+    ]
+  }
+}
