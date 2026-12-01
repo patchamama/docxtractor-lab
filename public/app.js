@@ -1,6 +1,7 @@
 import { renderMarkdown, highlight, escapeHtml } from './markdown.js';
 import { evaluate, analysisValues } from './expect.js';
 import { documentViewer } from './viewer.js';
+import { learningTab } from './learning.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
 function h(tag, props = {}, ...children) {
@@ -726,18 +727,23 @@ async function drawDiagram(node) {
 
 async function docs(view) {
   const body = h('div', { class: 'markdown' });
+  let doc = 'docxtractor';
+  let language = 'es';
   const load = (lang) => busy(body, async () => {
-    const data = await api(`/api/doc?lang=${lang}`);
+    language = lang;
+    const data = await api(`/api/doc?lang=${lang}&doc=${doc}`);
     body.innerHTML = renderMarkdown(data.markdown);
     // One diagram at a time with an explicit ID: batch rendering can reuse IDs and overlap them.
     for (const node of body.querySelectorAll('.mermaid')) await drawDiagram(node);
   });
-  view.append(card('', h('div', { class: 'row' }, [['en', 'English'], ['es', 'Español'], ['de', 'Deutsch']].map(([lang, name]) => h('button', { onclick: () => load(lang) }, name))), body));
+  const choose = (name) => { doc = name; load(language); };
+  view.append(card('', h('div', { class: 'row' }, [['en', 'English'], ['es', 'Español'], ['de', 'Deutsch']].map(([lang, name]) => h('button', { onclick: () => load(lang) }, name)),
+    h('button', { onclick: () => choose('docxtractor') }, 'Guide'), h('button', { onclick: () => choose('workflows') }, 'Workflow diagrams')), body));
   load('es');
 }
 
 // ---------------------------------------------------------------- Shell
-const TABS = [['Connection', overview], ['Exchange folder', exchange], ['ELO / DATEV', eloTab], ['Textreader', ocrTab], ['Test invoices', testInvoices],['Viewer', viewerTab], ['Simulator', simulatorTab], ['Workflows', workflows], ['Watcher', watcher],['Compare', compare], ['Database', database], ['License', license], ['Logs', logs], ['Documentation', docs]];
+const TABS = [['Connection', overview], ['Exchange folder', exchange], ['ELO / DATEV', eloTab], ['Textreader', ocrTab], ['Test invoices', testInvoices],['Viewer', viewerTab], ['Simulator', simulatorTab], ['Workflows', workflows], ['Watcher', watcher],['Compare', compare], ['Learning', (view) => learningTab(view, { h, api, card, field, table, busy, code, download })], ['Database', database], ['License', license], ['Logs', logs], ['Documentation', docs]];
 // Each tab is built once and kept, so running tests continue while another tab is open.
 const panes = new Map();
 

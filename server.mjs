@@ -10,6 +10,8 @@ import { readResults } from './lib/results.mjs';
 import { sampleInvoices, randomInvoice, VENDORS } from './lib/invoice.mjs';
 import { discoverIntegration } from './lib/discovery.mjs';
 import { packageAs } from './lib/einvoice.mjs';
+import { invoicePdf, expectedElo } from './lib/invoice.mjs';
+import { learningInvoice, learnFields, buildLearnXml, LEARN_VENDORS, LEARN_RECIPIENT } from './lib/learning.mjs';
 import { extract, buildPrompt, PROVIDERS, SCHEMAS } from './lib/extract.mjs';
 import { createSimulatorBridge, createIxSimulator } from './lib/simulator.mjs';
 import { llmSettingsFromEnv } from './lib/config.mjs';
@@ -22,6 +24,8 @@ const STATIC = {
   '/markdown.js': ['public/markdown.js', 'text/javascript'],
   '/expect.js': ['public/expect.js', 'text/javascript'],
   '/viewer.js': ['public/viewer.js', 'text/javascript'],
+  '/learning.js': ['public/learning.js', 'text/javascript'],
+  '/learning-diff.js': ['public/learning-diff.js', 'text/javascript'],
   '/style.css': ['public/style.css', 'text/css'],
   '/vendor/mermaid.js': ['node_modules/mermaid/dist/mermaid.min.js', 'text/javascript'],
 };
@@ -60,7 +64,7 @@ export function assertLocalRequest(headers, port) {
   if (headers['sec-fetch-site'] && !['same-origin', 'none'].includes(headers['sec-fetch-site'])) throw new HttpError(403, 'Cross-site request refused');
 }
 
-export function createApp({ config = readConfig(), bridge = createBridge(config), elo: realElo = createElo(config) } = {}) {
+export function createApp({ config = readConfig(), bridge = createBridge(config), elo: realElo = createElo(config), learnBackupDir = join(ROOT, 'runtime', 'learn-backups') } = {}) {
   let elo = realElo;
   // Simulator state: in-memory settings, started on first use.
   const envLlm = llmSettingsFromEnv();
@@ -98,7 +102,83 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     if (body.hostId !== hostId()) throw new HttpError(409, `The selected host changed to ${hostId()}. Check again before continuing.`);
   };
 
+  // A password typed in the browser is used for this request only. The stored one is
+  // only combined with the configured server and user.
+  const dbLogin = (body) => {
+    const server = body.server || config.dbServer;
+    const user = body.user || config.dbUser;
+    const stored = server === config.dbServer && user === config.dbUser ? config.dbPassword : '';
+    return { server, user, password: body.password || stored };
+  };
+  const learn = (body, args) => dx('learn', { ...dbLogin(body), database: body.database ?? '', ...args });
+  const BACKUP_NAME = /^learn-\d{17}-[\w.-]{1,60}\.json$/;
+  const oneKey = (body) => {
+    if (!body.key || String(body.key).trim().toLowerCase() === '$default' || !body.docClass) throw new HttpError(400, 'Choose one specific learn key; $Default is shared by all vendors');
+    return { docClass: String(body.docClass), key: String(body.key) };
+  };
+
   const routes = {
+    'GET /api/learn/options': async () => ({ vendors: Object.entries(LEARN_VENDORS).map(([id, v]) => ({ id, label: v.label, vendorNo: v.vendorNo })), recipient: LEARN_RECIPIENT, subsystem: 'Invoice4Datev', database: 'DocXtractor_DB', hostId: hostId() }),
+    'GET /api/learn/backups': async () => {
+      const names = (await readdir(learnBackupDir).catch(() => [])).filter((n) => BACKUP_NAME.test(n)).sort().reverse();
+      return { backups: await Promise.all(names.map(async (name) => {
+        const { hostId: host, server, database, docClass, key } = JSON.parse(await readFile(join(learnBackupDir, name), 'utf8'));
+        return { name, hostId: host, server, database, docClass, key };
+      })) };
+    },
+    'POST /api/learn/invoice': async (body) => {
+      let invoice;
+      try { invoice = learningInvoice(body); } catch (error) { throw new HttpError(400, error.message); }
+      return { invoice, name: `${invoice.number}.pdf`, base64: invoicePdf(invoice).toString('base64'), expected: expectedElo(invoice), fields: learnFields(invoice, { vendorNo: LEARN_VENDORS[body.vendor ?? 'academy'].vendorNo }).map(([name, value]) => ({ name, value })) };
+    },
+    // The host is read before the query, so the rows are labelled with where they came from.
+    'POST /api/learn/list': async (body) => {
+      const listedOn = hostId();
+      return { ...(await learn(body, { mode: 'list' })), hostId: listedOn };
+    },
+    'POST /api/learn/state': async (body) => learn(body, { mode: 'state', guid: String(body.guid ?? ''), subsystem: 'Invoice4Datev' }),
+    // The values may be edited in the browser; positions stay those of the printed invoice.
+    'POST /api/learn/teach': async (body) => {
+      assertSameHost(body);
+      let xml;
+      try {
+        const edited = new Map((body.fields ?? []).map((f) => [String(f.name), String(f.value)]));
+        const invoice = learningInvoice(body);
+        const fields = learnFields(invoice, { vendorNo: LEARN_VENDORS[body.vendor ?? 'academy'].vendorNo })
+          .map(([name, value, position]) => [name, edited.get(name) ?? value, position]);
+        // Latin-1 as in ELO's template; other characters become numeric references.
+        xml = buildLearnXml(String(body.guid ?? ''), fields).replace(/[^\x00-\xff]/gu, (c) => `&#${c.codePointAt(0)};`);
+      } catch (error) {
+        throw new HttpError(400, error.message);
+      }
+      const written = await dx('learn', { mode: 'teach', subsystem: 'Invoice4Datev', guid: body.guid, base64: Buffer.from(xml, 'latin1').toString('base64') });
+      return { ...written, xml };
+    },
+    // Destructive: the rows are saved to disk first, and only then deleted.
+    'POST /api/learn/forget': async (body) => {
+      if (body.confirm !== 'FORGET') throw new HttpError(400, 'Confirm that the learned entry must be deleted');
+      assertSameHost(body);
+      const entry = oneKey(body);
+      const { rows } = await learn(body, { mode: 'export', ...entry });
+      const saved = [rows ?? []].flat();
+      if (!saved.length) throw new HttpError(404, 'Nothing is learned under this key');
+      const stamp = new Date().toISOString().replace(/\D/g, '');
+      const backup = `learn-${stamp}-${entry.key.replace(/[^\w.-]/g, '_').slice(0, 60)}.json`;
+      await mkdir(learnBackupDir, { recursive: true });
+      await writeFile(join(learnBackupDir, backup), JSON.stringify({ hostId: body.hostId, server: dbLogin(body).server, database: body.database, ...entry, rows: saved }, null, 2), { flag: 'wx' });
+      assertSameHost(body); // the target may have been switched while the backup was taken
+      return { ...(await learn(body, { mode: 'forget', ...entry, rows: saved })), backup };
+    },
+    'POST /api/learn/restore': async (body) => {
+      if (body.confirm !== 'RESTORE') throw new HttpError(400, 'Confirm the restore');
+      assertSameHost(body);
+      if (!BACKUP_NAME.test(String(body.backup))) throw new HttpError(400, 'Unknown backup file');
+      const saved = JSON.parse(await readFile(join(learnBackupDir, body.backup), 'utf8'));
+      if (saved.hostId !== hostId()) throw new HttpError(409, `This backup belongs to ${saved.hostId}`);
+      if (saved.server !== dbLogin(body).server) throw new HttpError(409, `This backup belongs to the SQL Server "${saved.server}"`);
+      assertSameHost(body);
+      return learn({ ...body, database: saved.database }, { mode: 'restore', docClass: saved.docClass, key: saved.key, rows: saved.rows });
+    },
     'GET /api/config': async () => ({ ...publicConfig(config), target, dxRoot }),
     'GET /api/targets': async () => bridge.run('discover', { dxRoot }, { type: 'local' }),
     'POST /api/target': async (body) => {
@@ -184,17 +264,9 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
       assertSameHost(body);
       return dx('restart');
     },
-    // A password typed in the browser is used for this request only. The stored one is
-    // only combined with the configured server and user.
-    'POST /api/db': async (body) => {
-      const server = body.server || config.dbServer;
-      const user = body.user || config.dbUser;
-      const stored = server === config.dbServer && user === config.dbUser ? config.dbPassword : '';
-      return dx('db', {
-        server, user, password: body.password || stored,
-        database: body.database ?? '', table: body.table ?? '', limit: Number(body.limit) || 50,
-      });
-    },
+    'POST /api/db': async (body) => dx('db', {
+      ...dbLogin(body), database: body.database ?? '', table: body.table ?? '', limit: Number(body.limit) || 50,
+    }),
     'POST /api/elo/send': async (body) => {
       const trace = [];
       return { ...(await sendViaIxImporter(elo, body, trace)), trace };
@@ -217,7 +289,8 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     'POST /api/sim/extract': async (body) => extract({ name: body.name, base64: body.base64 }, llm, { documentType }),
     'GET /api/doc': async (_, query) => {
       const lang = DOC_LANGUAGES.includes(query.get('lang')) ? query.get('lang') : 'en';
-      return { lang, markdown: await readFile(join(ROOT, 'docs', `docxtractor.${lang}.md`), 'utf8') };
+      const name = query.get('doc') === 'workflows' ? 'workflows' : 'docxtractor';
+      return { lang, markdown: await readFile(join(ROOT, 'docs', `${name}.${lang}.md`), 'utf8') };
     },
   };
 
