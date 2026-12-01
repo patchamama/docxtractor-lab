@@ -121,8 +121,9 @@ test('nothing is deleted if the target changes while the backup is taken', async
   const bridge = {
     async run(action, args) {
       if (action === 'discover') return {};
+      if (action === 'browse') return { marker: true, path: args.path };
       modes.push(args.mode);
-      await post('/api/target', { type: 'vm', name: 'other' });
+      await post('/api/target', { type: 'vm', name: 'other', dxRoot: 'D:\\Other' });
       return { rows: [{ table: 'SF_LEARN_RULES' }] };
     },
   };

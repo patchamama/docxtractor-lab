@@ -3,6 +3,7 @@ import { evaluate, analysisValues } from './expect.js';
 import { documentViewer } from './viewer.js';
 import { learningTab } from './learning.js';
 import { tourTab } from './tour.js';
+import { connectionCards } from './connection.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
 function h(tag, props = {}, ...children) {
@@ -114,7 +115,6 @@ function pretty(text) {
 
 // ---------------------------------------------------------------- Connection
 async function overview(view) {
-  const targets = h('div');
   const status = h('div');
   const loadStatus = () => busy(status, async () => {
     const s = await api('/api/status');
@@ -129,17 +129,8 @@ async function overview(view) {
         x.name, intake(list(x.blocks)), list(x.categories).join(', '), list(x.blocks).join(', '), list(x.customScripts).join(', '),
       ])));
   }, 'Reading services, components and subsystems...');
-  const detect = () => busy(targets, async () => {
-    const found = await api('/api/targets');
-    targets.replaceChildren(table(['Name', 'Type', 'State', 'DocXtractor', 'CoordinatorKernel', ''], list(found.targets).map((t) => [
-      t.name, t.type, t.state, t.detected ? h('span', { class: 'ok' }, t.dxRoot) : h('span', {}, t.error ?? 'not detected'), t.coordinator ?? '',
-      t.detected ? h('button', { onclick: async () => { await api('/api/target', { type: t.type, name: t.name, dxRoot: t.dxRoot }); await refreshHealth(); loadStatus(); } }, 'Use this one') : '',
-    ])), found.hyperVError ? h('p', { class: 'warn' }, `Hyper-V: ${found.hyperVError}`) : null);
-  }, 'Probing the local machine and every running VM...');
-  view.append(
-    card('Where is DocXtractor?', h('p', { class: 'hint' }, 'Detects a local installation and Hyper-V VMs. Only running VMs are probed.'),
-      h('button', { class: 'primary', onclick: detect }, 'Detect installations'), targets),
-    card('Status of the selected target', h('button', { onclick: loadStatus }, 'Refresh'), status));
+  const cards = connectionCards({ h, api, card, field, table, busy, onSelected: () => { refreshHealth(); loadStatus(); } });
+  view.append(...cards, card('Status of the selected target', h('button', { onclick: loadStatus }, 'Refresh'), status));
   loadStatus();
 }
 

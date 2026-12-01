@@ -13,6 +13,7 @@ import { discoverIntegration } from './lib/discovery.mjs';
 import { packageAs } from './lib/einvoice.mjs';
 import { invoicePdf, expectedElo } from './lib/invoice.mjs';
 import { tourFile } from './lib/tour.mjs';
+import { loadHints, suggestFor, validBrowsePath, validVmName, buildLinks, checkLinks, usableAddress } from './lib/connection.mjs';
 import { learningInvoice, learnFields, buildLearnXml, LEARN_VENDORS, LEARN_RECIPIENT } from './lib/learning.mjs';
 import { extract, buildPrompt, PROVIDERS, SCHEMAS } from './lib/extract.mjs';
 import { createSimulatorBridge, createIxSimulator } from './lib/simulator.mjs';
@@ -28,6 +29,8 @@ const STATIC = {
   '/viewer.js': ['public/viewer.js', 'text/javascript'],
   '/learning.js': ['public/learning.js', 'text/javascript'],
   '/tour.js': ['public/tour.js', 'text/javascript'],
+  '/connection.js': ['public/connection.js', 'text/javascript'],
+  '/connection-pick.js': ['public/connection-pick.js', 'text/javascript'],
   '/learning-diff.js': ['public/learning-diff.js', 'text/javascript'],
   '/style.css': ['public/style.css', 'text/css'],
   '/vendor/mermaid.js': ['node_modules/mermaid/dist/mermaid.min.js', 'text/javascript'],
@@ -67,7 +70,7 @@ export function assertLocalRequest(headers, port) {
   if (headers['sec-fetch-site'] && !['same-origin', 'none'].includes(headers['sec-fetch-site'])) throw new HttpError(403, 'Cross-site request refused');
 }
 
-export function createApp({ config = readConfig(), bridge = createBridge(config), elo: realElo = createElo(config), learnBackupDir = join(ROOT, 'runtime', 'learn-backups'), tourDir = join(ROOT, 'runtime', 'tours'), startTour } = {}) {
+export function createApp({ config = readConfig(), bridge = createBridge(config), elo: initialElo = createElo(config), hintsFile = join(ROOT, 'runtime', 'connection-hints.json'), eloFactory = createElo, fetchImpl = fetch, learnBackupDir = join(ROOT, 'runtime', 'learn-backups'), tourDir = join(ROOT, 'runtime', 'tours'), startTour } = {}) {
   let tourRunning = false;
   // The tour runs in its own process: it drives a browser for minutes and must not block this server.
   const launchTour = (onExit) => {
@@ -78,7 +81,32 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     child.on('exit', onExit);
     child.on('error', onExit);
   };
+  let realElo = initialElo;
   let elo = realElo;
+  // Credentials typed for a machine stay in this process only, keyed by machine.
+  const credentials = new Map();
+  // Addresses each machine reported when it was probed, keyed by machine name.
+  const probeHosts = new Map();
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const machineKey = (type, name) => (type === 'local' ? 'local' : `vm:${name}`);
+  const hints = () => loadHints(hintsFile);
+  // Access data saved for the selected machine; used where nothing is configured in .env.
+  const hintOfTarget = () => (target.name ? suggestFor(target.name, hints()) : null);
+  // Typed credentials win, then the local suggestion if asked for, then what was used before.
+  function credentialFor(body) {
+    if (body.user && body.password) return { user: String(body.user), password: String(body.password) };
+    if (body.useSuggested) {
+      const hint = suggestFor(body.name, hints());
+      if (!hint) throw new HttpError(400, 'There is no suggestion for this machine');
+      return { user: hint.user, password: hint.password };
+    }
+    return credentials.get(machineKey(body.type, body.name));
+  }
+  function machineOf(body) {
+    if (!['local', 'vm'].includes(body.type)) throw new HttpError(400, 'Choose this machine or a Hyper-V VM');
+    if (body.type === 'vm' && !validVmName(body.name)) throw new HttpError(400, 'Invalid VM name');
+    return body.type === 'vm' ? { type: 'vm', name: String(body.name) } : { type: 'local' };
+  }
   // Simulator state: in-memory settings, started on first use.
   const envLlm = llmSettingsFromEnv();
   let llm = { ...envLlm };
@@ -108,7 +136,7 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
   }
   let target = config.vmName ? { type: 'vm', name: config.vmName } : { type: 'local' };
   let dxRoot = config.dxRoot;
-  const dx = (action, args = {}) => (target.type === 'simulator' ? simulator.bridge.run(action, args) : bridge.run(action, { ...args, dxRoot }, target));
+  const dx = (action, args = {}) => (target.type === 'simulator' ? simulator.bridge.run(action, args) : bridge.run(action, { ...args, dxRoot }, target, undefined, credentials.get(machineKey(target.type, target.name))));
   const hostId = () => `${target.type}:${target.name ?? 'local'}:${dxRoot}`;
   // Destructive actions must name the host the user looked at; another tab may have switched it.
   const assertSameHost = (body) => {
@@ -118,9 +146,11 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
   // A password typed in the browser is used for this request only. The stored one is
   // only combined with the configured server and user.
   const dbLogin = (body) => {
-    const server = body.server || config.dbServer;
-    const user = body.user || config.dbUser;
-    const stored = server === config.dbServer && user === config.dbUser ? config.dbPassword : '';
+    const sql = config.dbUser ? null : hintOfTarget()?.sql;
+    const server = body.server || sql?.server || config.dbServer;
+    const user = body.user || sql?.user || config.dbUser;
+    const stored = server === config.dbServer && user === config.dbUser ? config.dbPassword
+      : sql && server === sql.server && user === sql.user ? sql.password : '';
     return { server, user, password: body.password || stored };
   };
   const learn = (body, args) => dx('learn', { ...dbLogin(body), database: body.database ?? '', ...args });
@@ -215,8 +245,74 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
       assertSameHost(body);
       return learn({ ...body, database: saved.database }, { mode: 'restore', docClass: saved.docClass, key: saved.key, rows: saved.rows });
     },
-    'GET /api/config': async () => ({ ...publicConfig(config), target, dxRoot }),
-    'GET /api/targets': async () => bridge.run('discover', { dxRoot }, { type: 'local' }),
+    'GET /api/config': async () => {
+      const sql = config.dbUser ? null : hintOfTarget()?.sql;
+      const shown = publicConfig(config);
+      return { ...shown, ...(sql ? { dbServer: sql.server, dbUser: sql.user, dbPasswordSet: Boolean(sql.password) } : {}), target, dxRoot };
+    },
+    'GET /api/targets': async () => {
+      const found = await bridge.run('discover', {}, { type: 'local' });
+      const list = hints();
+      return {
+        ...found,
+        targets: found.targets.map((t) => ({ ...t, suggestedUser: suggestFor(t.name, list)?.user, credentialsKept: credentials.has(machineKey(t.type, t.name)), selected: t.type === target.type && (t.type === 'local' || t.name === target.name) })),
+      };
+    },
+    // Looks inside one machine with its credential. The credential is kept only if that worked.
+    'POST /api/target/probe': async (body) => {
+      const machine = machineOf(body);
+      if (body.dxRoot && !validBrowsePath(String(body.dxRoot))) throw new HttpError(400, 'Choose a folder on a drive, for example C:\\');
+      const credential = credentialFor({ ...body, ...machine });
+      const probe = await bridge.run('probe', { dxRoot: body.dxRoot || config.dxRoot }, machine, 120_000, credential);
+      if (credential) credentials.set(machineKey(machine.type, machine.name), credential);
+      // The addresses this machine reported, for deciding later where a saved account may be sent.
+      probeHosts.set(machine.type === 'local' ? String(probe.computer) : machine.name, new Set(machine.type === 'local' ? ['localhost'] : list(probe.elo?.addresses).filter(usableAddress)));
+      const hint = suggestFor(machine.name, hints());
+      const { links, installed } = buildLinks({ type: machine.type, addresses: probe.elo?.addresses, elo: probe.elo, docx: probe.docx });
+      return { ...probe, links: await checkLinks(links, fetchImpl), installedWeb: installed, suggestedEloUser: hint?.elo?.user ?? hint?.eloUser, suggestedEloUrl: hint?.elo?.url };
+    },
+    'POST /api/browse': async (body) => {
+      const machine = machineOf(body);
+      const path = String(body.path ?? '');
+      if (!validBrowsePath(path)) throw new HttpError(400, 'Choose a folder on a drive, for example C:\\');
+      return bridge.run('browse', { path }, machine, 60_000, credentialFor({ ...body, ...machine }));
+    },
+    // Graceful start or shutdown of a Hyper-V VM; a shutdown interrupts whatever runs inside it.
+    'POST /api/vm/power': async (body) => {
+      if (body.confirm !== 'POWER') throw new HttpError(400, 'Confirm the power operation');
+      if (!['start', 'stop'].includes(body.op)) throw new HttpError(400, 'Unknown operation');
+      if (!validVmName(body.name)) throw new HttpError(400, 'Invalid VM name');
+      return bridge.run('vm-power', { name: String(body.name), op: body.op }, { type: 'local' }, 300_000);
+    },
+    // The endpoint is tried before it replaces the current one, and its password stays on the server.
+    'POST /api/elo/connect': async (body) => {
+      const hint = body.useSuggested ? suggestFor(body.machine, hints()) : null;
+      let url;
+      try { url = new URL(String(body.url || hint?.elo?.url)); } catch { throw new HttpError(400, 'Enter the Indexserver URL, for example http://host:9090/ix-Repository'); }
+      if (!['http:', 'https:'].includes(url.protocol)) throw new HttpError(400, 'The URL must start with http or https');
+      // A saved account goes only where it belongs: the address in the hint itself, or an Indexserver on an
+      // address that this machine reported and this server checked. Typed credentials may go anywhere the user chooses.
+      if (hint && !body.user) {
+        const own = hint.elo?.url ? new URL(hint.elo.url).origin === url.origin : false;
+        const reported = probeHosts.get(String(body.machine))?.has(url.hostname) && /^\/ix-[\w.-]+\/?$/.test(url.pathname);
+        if (!own && !reported) throw new HttpError(400, 'The suggested account is only used for addresses that this machine reported');
+      }
+      const user = String(body.user || hint?.elo?.user || hint?.eloUser || '');
+      const password = String(body.password || hint?.elo?.password || hint?.eloPassword || '');
+      if (!user || !password) throw new HttpError(400, 'Enter the ELO user and password');
+      const candidate = eloFactory({ eloUrl: url.href.replace(/\/+$/, ''), eloUser: user, eloPassword: password, eloParentId: config.eloParentId });
+      try {
+        await candidate.call('findFirstSords', { findInfo: { findChildren: { parentId: String(config.eloParentId || '1') } }, max: 1, sordZ: { bset: '0' } });
+      } catch (error) {
+        // The answer of an unknown server is not shown: only the status code helps to understand the failure.
+        const status = /\(HTTP (\d+)\)/.exec(error.message)?.[1];
+        throw new HttpError(502, `The Indexserver did not accept this URL or account${status ? ` (HTTP ${status})` : ''}`);
+      }
+      Object.assign(config, { eloUrl: url.href.replace(/\/+$/, ''), eloUser: user, eloPassword: password });
+      realElo = candidate;
+      if (target.type !== 'simulator') elo = realElo;
+      return { ok: true, eloUrl: config.eloUrl, eloUser: config.eloUser };
+    },
     'POST /api/target': async (body) => {
       if (!['vm', 'local', 'simulator'].includes(body.type)) throw new HttpError(400, 'Unknown target type');
       if (body.type === 'simulator') {
@@ -224,9 +320,18 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
         target = { type: 'simulator', name: 'Simulator' };
         return { target, dxRoot, eloUrl: simulator.url };
       }
+      const machine = machineOf(body);
+      const folder = String(body.dxRoot || dxRoot);
+      // Only a folder with the DocXtractor program file can be selected.
+      if (!validBrowsePath(folder) || folder === '') throw new HttpError(400, 'Choose the DocXtractor folder');
+      const credential = credentialFor({ ...body, ...machine });
+      const check = await bridge.run('browse', { path: folder }, machine, 60_000, credential);
+      if (!check.marker) throw new HttpError(400, `${folder} is not a DocXtractor installation: System\\bin\\CoordinatorKernel.exe is missing`);
+      // The account worked, so it is kept for the next actions on this machine.
+      if (credential) credentials.set(machineKey(machine.type, machine.name), credential);
       elo = realElo;
-      target = body.type === 'vm' ? { type: 'vm', name: String(body.name) } : { type: 'local' };
-      if (body.dxRoot) dxRoot = String(body.dxRoot);
+      target = machine;
+      dxRoot = check.path || folder;
       return { target, dxRoot };
     },
     'GET /api/status': async () => dx('status'),

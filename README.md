@@ -168,7 +168,7 @@ The user interface is in English. The header always shows the selected target an
 
 | Tab | What you do | What you see | Writes? |
 |---|---|---|---|
-| **Connection** | *Detect installations* (local machine and running Hyper-V VMs), choose a target | Services, running components, subsystems with intake channel, smartBlocks and custom scripts | No |
+| **Connection** | A three-step wizard: 1 machine (this computer or a Hyper-V VM, with user and password, and a button to start or shut down VMs), 2 the DocXtractor folder (found by its program file on every drive, or picked in a folder window), 3 the ELO Indexserver for the Textreader and the workflows. Step 4 lists the web applications found (ELO WebClient, AdminConsole, Automation Services, Flows, DocXtractor ERP Datatransfer) with a link that opens each in a new tab | The machine, its DocXtractor and ELO, and the state of each web application | **Yes:** can start or shut down a VM (confirmation needed) |
 | **Exchange folder** | Pick one or many files, subsystem, category, priority, one stack per file or one batch; *Review trigger and import.xml*; *Send* | Every path written, `import.xml`, the trigger, a live flow with waiting time, fields, tables, raw JSON or XML | Yes: Exchange directory |
 | **ELO / DATEV** | Send a PDF or TIFF through ELO; choose forms and `INCOMING` or `OUTGOING` | Flow by `DX_STATUS`, metadata written back, every request as `curl`, list of objects with the form | Yes: ELO objects |
 | **Textreader** | Select files, *Extract text* | Plain full text, waiting time, download | Yes: archives in ELO |
@@ -379,6 +379,19 @@ Worth knowing:
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | empty | LLM keys |
 | `SIM_PORT`, `SIM_ROOT`, `SIM_DOCUMENT_TYPE` | `5300`, `runtime/simulator`, `invoice` | Standalone simulator |
 | `LAB_URL`, `FORMAT` | local app, `pdf` | Used by `npm run suite` |
+
+### Local access data
+
+Accounts for each machine can be kept in `runtime/connection-hints.json`. **Git ignores the whole `runtime/` folder**, so the passwords are never published. The file is a list; an entry applies to the machines whose name contains `match` (any case). See [docs/connection-hints.example.json](docs/connection-hints.example.json).
+
+| Entry | Used for |
+|---|---|
+| `windows` (or `user`/`password`) | Entering a VM by PowerShell Direct: offered as "use the suggested account" |
+| `sql` | Default server, login and password of the **Database** and **Learning** tabs, when `.env` sets none |
+| `elo` | Indexserver URL, user and password offered in step 3 |
+| `postgres`, `adminConsole`, `webClient`, `setup` | Only stored for your reference: the app does not use them |
+
+The browser never receives a password from this file: the server applies it. **When the page opens, the app looks into this computer and every running VM with a known account. If only one machine has DocXtractor it is chosen with its folder, and if only one has the Textreader with ELO it is connected.** Machines without a known account are listed so that you can enter one.
 
 ## Commands
 

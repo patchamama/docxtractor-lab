@@ -168,7 +168,7 @@ Die Oberfläche ist englisch. Die Kopfzeile zeigt stets das gewählte Ziel und o
 
 | Tab | Aktion | Anzeige | Schreibt? |
 |---|---|---|---|
-| **Connection** | *Detect installations* (lokal und laufende VMs), Ziel wählen | Dienste, Komponenten, Mandanten mit Eingangskanal, SmartBlocks und eigenen Skripten | Nein |
+| **Connection** | Ein Assistent in drei Schritten: 1 Maschine (dieser Rechner oder eine Hyper-V-VM, mit Benutzer und Kennwort, sowie Schaltflächen zum Starten oder Herunterfahren von VMs), 2 der DocXtractor-Ordner (anhand der Programmdatei auf allen Laufwerken gefunden oder im Ordnerfenster gewählt), 3 der ELO-Indexserver für Textreader und Workflows. Schritt 4 listet die gefundenen Webanwendungen (ELO-WebClient, AdminConsole, Automation Services, Flows, ERP Datatransfer von DocXtractor) mit einem Link, der jede in einem neuen Tab öffnet | Die Maschine, ihr DocXtractor und ELO sowie der Zustand jeder Webanwendung | **Ja:** kann eine VM starten oder herunterfahren (mit Bestätigung) |
 | **Exchange folder** | Eine oder mehrere Dateien, Mandant, Kategorie, Priorität, ein Stapel je Datei oder einer; *Review trigger and import.xml*; *Send* | Jeder geschriebene Pfad, `import.xml`, Steuerdatei, Live-Ablauf mit Wartezeit, Felder, Tabellen, JSON oder XML | Ja: Exchange-Verzeichnis |
 | **ELO / DATEV** | PDF oder TIFF über ELO senden; Masken und `INCOMING` oder `OUTGOING` wählen | Ablauf nach `DX_STATUS`, zurückgeschriebene Metadaten, jede Anfrage als `curl`, Objekte mit der Maske | Ja: ELO-Objekte |
 | **Textreader** | Dateien wählen, *Extract text* | Volltext, Wartezeit, Download | Ja: Ablage in ELO |
@@ -379,6 +379,19 @@ Wissenswert:
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | leer | LLM-Schlüssel |
 | `SIM_PORT`, `SIM_ROOT`, `SIM_DOCUMENT_TYPE` | `5300`, `runtime/simulator`, `invoice` | Eigenständiger Simulator |
 | `LAB_URL`, `FORMAT` | lokale App, `pdf` | Für `npm run suite` |
+
+### Lokale Zugangsdaten
+
+Die Konten je Maschine lassen sich in `runtime/connection-hints.json` ablegen. **Git ignoriert den ganzen Ordner `runtime/`**, die Kennwörter werden also nie veröffentlicht. Die Datei ist eine Liste; ein Eintrag gilt für Maschinen, deren Name `match` enthält (Groß-/Kleinschreibung egal). Ein Beispiel steht in [docs/connection-hints.example.json](docs/connection-hints.example.json).
+
+| Eintrag | Verwendung |
+|---|---|
+| `windows` (oder `user`/`password`) | Zugang zu einer VM per PowerShell Direct: wird als „vorgeschlagenes Konto verwenden“ angeboten |
+| `sql` | Standard-Server, -Login und -Kennwort der Tabs **Database** und **Learning**, wenn `.env` nichts setzt |
+| `elo` | In Schritt 3 angebotene Indexserver-URL, Benutzer und Kennwort |
+| `postgres`, `adminConsole`, `webClient`, `setup` | Nur zur Erinnerung gespeichert: die App nutzt sie nicht |
+
+Der Browser erhält nie ein Kennwort aus dieser Datei: der Server wendet es an. **Beim Öffnen der Seite prüft die App diesen Rechner und jede laufende VM mit bekanntem Konto. Hat nur eine Maschine DocXtractor, wird sie samt Ordner gewählt; hat nur eine den Textreader mit ELO, wird sie verbunden.** Maschinen ohne bekanntes Konto werden aufgelistet, damit Sie eines eingeben können.
 
 ## Befehle
 

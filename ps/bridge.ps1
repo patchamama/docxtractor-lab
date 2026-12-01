@@ -6,45 +6,48 @@ $ErrorActionPreference = 'Stop'
 $actions = Join-Path $PSScriptRoot 'actions'
 $sessions = @{}
 
-function Get-LabCredential {
-    if (-not $env:VM_USER -or -not $env:VM_PASSWORD) { throw 'VM_USER and VM_PASSWORD are not set' }
-    $secure = ConvertTo-SecureString $env:VM_PASSWORD -AsPlainText -Force
-    New-Object System.Management.Automation.PSCredential($env:VM_USER, $secure)
+# A credential sent with the request wins; the environment is only the default.
+function Get-LabCredential($credential) {
+    $user = if ($credential.user) { [string]$credential.user } else { $env:VM_USER }
+    $password = if ($credential.user) { [string]$credential.password } else { $env:VM_PASSWORD }
+    if (-not $user -or -not $password) { throw 'No user and password for this machine: enter them in the Connection tab' }
+    $secure = ConvertTo-SecureString $password -AsPlainText -Force
+    New-Object System.Management.Automation.PSCredential($user, $secure)
 }
 
-function Get-LabSession([string]$vm) {
-    $s = $sessions[$vm]
+function Get-LabSession([string]$vm, $credential) {
+    $cred = Get-LabCredential $credential
+    # The password is part of the key: a wrong one must not reuse the session of a right one.
+    $hash = [Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($cred.GetNetworkCredential().Password)))
+    $key = "$vm|$($cred.UserName)|$hash"
+    $s = $sessions[$key]
     if ($s -and $s.State -eq 'Opened') { return $s }
-    $sessions[$vm] = New-PSSession -VMName $vm -Credential (Get-LabCredential)
-    return $sessions[$vm]
+    $sessions[$key] = New-PSSession -VMName $vm -Credential $cred
+    return $sessions[$key]
 }
 
-# Lists local and VM installations. Only running VMs are probed, with the configured credential.
-function Find-DocXtractor([string]$root) {
-    $probe = {
-        param($root)
-        $candidates = @($root) + @(Get-ChildItem C:\, D:\ -Directory -Filter 'DocXtractor*' -ErrorAction SilentlyContinue | ForEach-Object FullName)
-        $found = $candidates | Where-Object { $_ -and (Test-Path (Join-Path $_ 'System\bin\CoordinatorKernel.exe')) } | Select-Object -First 1
-        $svc = Get-Service 'smartFIX CoordinatorKernel' -ErrorAction SilentlyContinue
-        @{ computer = $env:COMPUTERNAME; dxRoot = [string]$found; coordinator = [string]$svc.Status }
-    }
-    $targets = @()
-    $local = & $probe $root
-    $targets += @{ type = 'local'; name = $env:COMPUTERNAME; state = 'Running'; detected = [bool]$local.dxRoot; dxRoot = $local.dxRoot; coordinator = $local.coordinator }
+# Lists this machine and the Hyper-V VMs. Nothing is probed: that needs the credential of one machine.
+function Find-Machines {
+    $targets = @(@{ type = 'local'; name = $env:COMPUTERNAME; state = 'Running' })
     $hyperVError = ''
     try {
-        foreach ($vm in Get-VM) {
-            $t = @{ type = 'vm'; name = $vm.Name; state = [string]$vm.State; detected = $false; dxRoot = ''; coordinator = '' }
-            if ($vm.State -eq 'Running') {
-                try {
-                    $r = Invoke-Command -Session (Get-LabSession $vm.Name) -ScriptBlock $probe -ArgumentList $root
-                    $t.detected = [bool]$r.dxRoot; $t.dxRoot = $r.dxRoot; $t.coordinator = $r.coordinator; $t.computer = $r.computer
-                } catch { $t.error = $_.Exception.Message }
-            }
-            $targets += $t
-        }
+        foreach ($vm in Get-VM) { $targets += @{ type = 'vm'; name = $vm.Name; state = [string]$vm.State } }
     } catch { $hyperVError = $_.Exception.Message }
     @{ targets = $targets; hyperVError = $hyperVError } | ConvertTo-Json -Depth 5 -Compress
+}
+
+# Graceful start or shutdown of one VM. A VM that does not answer the shutdown is never forced off.
+function Set-VmPower($power) {
+    if ([string]$power.name -notmatch '^[\p{L}\p{N} _.()-]{1,100}$') { throw 'Invalid VM name' }
+    if ([string]$power.op -notin 'start', 'stop') { throw 'Unknown power operation' }
+    $vm = @(Get-VM | Where-Object { $_.Name -ceq [string]$power.name })
+    if ($vm.Count -eq 0) { throw "No VM named '$($power.name)'" }
+    # Hyper-V allows two VMs with one name: acting on both would be a surprise.
+    if ($vm.Count -gt 1) { throw "There are $($vm.Count) VMs named '$($power.name)'; rename one first" }
+    $vm = $vm[0]
+    if ($power.op -eq 'start') { if ($vm.State -ne 'Running') { Start-VM -VM $vm -ErrorAction Stop } }
+    else { if ($vm.State -ne 'Off') { Stop-VM -VM $vm -Confirm:$false -ErrorAction Stop } }
+    @{ name = $vm.Name; state = [string](Get-VM -Name $vm.Name).State } | ConvertTo-Json -Compress
 }
 
 while ($null -ne ($line = [Console]::In.ReadLine())) {
@@ -55,7 +58,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             throw 'The request expired while queued and was not run'
         }
         if ($request.action -eq 'discover') {
-            $out = Find-DocXtractor $request.args.dxRoot
+            $out = Find-Machines
+        } elseif ($request.action -eq 'vm-power') {
+            $out = Set-VmPower $request.args
         } else {
             if ($request.action -notmatch '^[a-z0-9-]+$') { throw 'Invalid action name' }
             $file = Join-Path $actions "$($request.action).ps1"
@@ -67,7 +72,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
                 # A child scope per action: the session is reused, and typed variables
                 # such as [xml]$x would otherwise leak into the next action.
                 $code = [IO.File]::ReadAllText($file)
-                $out = Invoke-Command -Session (Get-LabSession $request.target.name) -ScriptBlock {
+                $out = Invoke-Command -Session (Get-LabSession $request.target.name $request.credential) -ScriptBlock {
                     param($code, $payload)
                     & ([ScriptBlock]::Create($code)) $payload
                 } -ArgumentList $code, $payload

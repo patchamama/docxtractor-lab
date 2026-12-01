@@ -184,15 +184,15 @@ test('the stored database password is not sent to another server or user', async
 
 test('install and restart are bound to the host the user checked', async () => {
   const actions = [];
-  await withApp({ run: async (action) => { actions.push(action); return {}; } }, async (port) => {
+  await withApp({ run: async (action) => { actions.push(action); return action === 'browse' ? { marker: true, path: 'D:\\Other' } : {}; } }, async (port) => {
     const headers = { host: `127.0.0.1:${port}`, 'content-type': 'application/json' };
     const post = (path, body) => get(port, path, { method: 'POST', headers, body: JSON.stringify(body) });
     const checked = JSON.parse((await get(port, '/api/license', { headers })).body).hostId;
-    await post('/api/target', { type: 'vm', name: 'another-vm' });
+    await post('/api/target', { type: 'vm', name: 'another-vm', dxRoot: 'D:\\Other' });
     assert.equal((await post('/api/license/install', { confirm: 'INSTALL', hostId: checked })).status, 409);
     assert.equal((await post('/api/restart', { confirm: 'RESTART', hostId: checked })).status, 409);
   });
-  assert.deepEqual(actions, ['license']);
+  assert.deepEqual(actions, ['license', 'browse']);
 });
 
 test('same-site requests from other local ports are refused', async () => {

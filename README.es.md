@@ -168,7 +168,7 @@ La interfaz está en inglés. La cabecera muestra siempre el destino elegido y s
 
 | Pestaña | Qué haces | Qué ves | ¿Escribe? |
 |---|---|---|---|
-| **Connection** | *Detect installations* (equipo local y VMs encendidas) y elegir destino | Servicios, componentes, mandantes con canal de entrada, smartBlocks y scripts propios | No |
+| **Connection** | Un asistente de tres pasos: 1 máquina (este equipo o una VM de Hyper-V, con usuario y contraseña, y botones para encender o apagar VMs), 2 la carpeta de DocXtractor (se busca por su archivo de programa en todas las unidades, o se elige en una ventana de carpetas), 3 el Indexserver de ELO para el Textreader y los workflows. El paso 4 lista las aplicaciones web encontradas (WebClient de ELO, AdminConsole, Automation Services, Flows, ERP Datatransfer de DocXtractor) con un enlace que abre cada una en una pestaña nueva | La máquina, su DocXtractor y su ELO, y el estado de cada aplicación web | **Sí:** puede encender o apagar una VM (pide confirmación) |
 | **Exchange folder** | Elegir uno o varios archivos, mandante, categoría, prioridad, un lote por archivo o uno solo; *Review trigger and import.xml*; *Send* | Cada ruta escrita, `import.xml`, el trigger, flujo en vivo con tiempo de espera, campos, tablas, JSON o XML | Sí: carpeta Exchange |
 | **ELO / DATEV** | Enviar PDF o TIFF por ELO; elegir máscaras y `INCOMING` u `OUTGOING` | Flujo según `DX_STATUS`, metadatos devueltos, cada petición como `curl`, objetos con esa máscara | Sí: objetos en ELO |
 | **Textreader** | Elegir archivos y *Extract text* | Texto completo, tiempo de espera, descarga | Sí: archiva en ELO |
@@ -379,6 +379,19 @@ Conviene saber:
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | vacío | Claves de los LLM |
 | `SIM_PORT`, `SIM_ROOT`, `SIM_DOCUMENT_TYPE` | `5300`, `runtime/simulator`, `invoice` | Simulador independiente |
 | `LAB_URL`, `FORMAT` | app local, `pdf` | Para `npm run suite` |
+
+### Datos de acceso locales
+
+Las cuentas de cada máquina pueden guardarse en `runtime/connection-hints.json`. **Git ignora toda la carpeta `runtime/`**, así que las contraseñas nunca se publican. El archivo es una lista; cada entrada vale para las máquinas cuyo nombre contiene `match` (sin distinguir mayúsculas). Hay un ejemplo en [docs/connection-hints.example.json](docs/connection-hints.example.json).
+
+| Entrada | Para qué se usa |
+|---|---|
+| `windows` (o `user`/`password`) | Entrar a una VM por PowerShell Direct: se ofrece como "usar la cuenta sugerida" |
+| `sql` | Servidor, login y contraseña por defecto de las pestañas **Database** y **Learning**, si `.env` no define ninguno |
+| `elo` | URL del Indexserver, usuario y contraseña que se ofrecen en el paso 3 |
+| `postgres`, `adminConsole`, `webClient`, `setup` | Solo se guardan como referencia: la app no los usa |
+
+El navegador nunca recibe una contraseña de este archivo: la aplica el servidor. **Al abrir la página, la app mira este equipo y cada VM encendida con cuenta conocida. Si solo una máquina tiene DocXtractor se elige con su carpeta, y si solo una tiene el Textreader con ELO se conecta.** Las máquinas sin cuenta conocida se listan para que escribas una.
 
 ## Comandos
 

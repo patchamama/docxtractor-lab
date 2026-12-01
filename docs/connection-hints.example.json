@@ -1,0 +1,11 @@
+[
+  {
+    "match": "part of the machine name, any case",
+    "windows": { "user": "<windows user inside the VM>", "password": "<password>" },
+    "sql": { "server": "<host>\<instance>", "user": "<sql login>", "password": "<password>" },
+    "postgres": { "host": "localhost", "port": 5432, "user": "<user>", "password": "<password>" },
+    "elo": { "url": "http://<host>:9090/ix-<repository>", "user": "<elo user>", "password": "<password>" },
+    "adminConsole": { "user": "<user>", "password": "<password>" },
+    "webClient": { "user": "<user>", "password": "<password>" }
+  }
+]
