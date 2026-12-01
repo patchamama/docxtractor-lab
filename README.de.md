@@ -179,6 +179,7 @@ Die Oberfläche ist englisch. Die Kopfzeile zeigt stets das gewählte Ziel und o
 | **Watcher** | *Start watching*, während ein anderes System sendet | Neue und geänderte Stapel, Dateien, `import.xml`; *Capture as local sample* | Lokale Kopie in `runtime/` |
 | **Compare** | Nach mehreren Läufen öffnen | Die letzten fünf Ergebnisse nebeneinander, Unterschiede markiert. Geht beim Neuladen verloren | Nein |
 | **Learning** | Lerntabellen anzeigen, einen Schlüssel vergessen (vorher wird gesichert), Rechnung senden, richtige Werte per Lerndatei beibringen | Das Gelesene sowie die Lernzeilen vorher und nachher, mit SQL zur Kontrolle | **Ja:** löscht oder stellt einen Lernschlüssel wieder her und schreibt eine Lerndatei (`Invoice4Datev`) |
+| **Guided tour** | *Run the tour* drücken | Ein Schritt-für-Schritt-Bericht mit Screenshot des ELO-WebClients zu jeder Änderung: Aufgabe, Workflow-Diagramm mit aktivem Knoten, Feed der Rechnung und die von DocXtractor geschriebenen Metadaten | **Ja:** legt eine Rechnung ab, startet darauf den Workflow von ELO for DATEV und setzt `DX_STATUS` (braucht Edge oder Chrome) |
 | **Database** | Verbinden, Datenbank und Tabelle wählen | Datenbanken mit Zugriffsanzeige, Zeilenzahl, bis zu 100 Zeilen; Geheimnisse maskiert | Nein: nur `SELECT` |
 | **License** | Lizenz lesen, neue Datei prüfen, ersetzen, neu starten | Typ, Ablauf, Resttage, Grenzen, Funktionen | Ja: `INSTALL` eingeben oder bestätigen |
 | **Logs** | Logdatei wählen, filtern | Hervorgehobene Zeilen, Windows-Ereignisse, Loglevel je Komponente; Zugangsdaten maskiert | Nein |
@@ -584,6 +585,14 @@ Bei ELO for DATEV gibt es zusätzlich einen Dateischritt: Nach der formellen Pr�
 **Warum wurde die nächste Rechnung nicht besser?** Sicher wissen wir es nicht. Wir testeten zwei Kreditoren. Beim doppelt in den Stammdaten vorhandenen blieb der Kreditor leer und die Rechnungsnummer abgeschnitten. Beim anderen wählte DocXtractor weiter einen anderen Kreditor mit derselben Straße, obwohl wir den richtigen beigebracht hatten. Das deutet darauf hin, dass die Kreditorenerkennung von den Stammdaten abhängt und durch das Lernen nicht geändert wurde. Der wirksame `LearnMode` ließ sich nicht auslesen.
 
 **Was passiert, wenn niemand verifiziert?** Der Stapel wartet im Status `Verifier`, auch wenn ELO schon `DX_STATUS = Done` zeigt (**getestet**). Bei DATEV weist der AutoVerifier Stapel ab, die älter als `MaxAgeImageStack` Tage sind (2 in der untersuchten Installation), und exportiert sie als `Invoice/Reject` (**Code**).
+
+**Kann ich eine Rechnung mit Screenshots durch den ELO-Workflow laufen sehen?** Ja, mit dem Tab **Guided tour** oder `node --env-file=.env scripts/guided-tour.mjs`. Die Rechnung wird ohne `DX_STATUS = Start` abgelegt, `sol.datev.accounting.Base` per Indexserver-API gestartet und verfolgt. Zu jeder Änderung werden der per API gelesene Zustand und ein Playwright-Screenshot des WebClients gespeichert. Der Bericht liegt unter `runtime/tours/<Zeit>/report.html` (**getestet**).
+
+**Was zeigte die Tour in unserem Testsystem?** Der Workflow führt seine automatischen Knoten selbst aus und erreicht den Sub-Workflow `Automatic Analysis`, in dem der Knoten „Extract invoice data“ auf die ELO Automation Services wartet. Die Aufgabe gehört zuerst *ELO Service* und nach etwa 25 Sekunden dem Benutzer, unter dem ELOas arbeitet. Danach **geht es nicht weiter**. Der Feed der Rechnung zeigt einen Fehler von ELO Service: `Cannot read property "roles" from undefined (sol.datev.accounting.ix.functions.changeuser.js)`. Wir leiteten den Knoten in einer Demo-Instanz selbst weiter und erhielten vom nächsten Knoten denselben Fehler. Das deutet auf ein **Konfigurationsproblem der DATEV-Lösung in diesem Repository**, nicht auf DocXtractor. Die Konfiguration haben wir nicht verändert (**getestet**; die Ursache ist eine Schlussfolgerung).
+
+**Warum setzt die Tour dann `DX_STATUS` selbst?** Weil der Workflow seinen eigenen Knoten „SET: DocXtractor status Start“ nie erreicht. Die Tour setzt denselben Wert und vermerkt das im Bericht. DocXtractor antwortete nach etwa 10 Sekunden; der WebClient zeigt das Ergebnis im Tab Form.
+
+**Wo sehe ich den aktiven Knoten im WebClient?** **Tasks** öffnen, Aufgabe wählen, dann **Task → Show workflow**. Beendete Knoten haben einen grünen Rand, der aktive eine Uhr. Eine Aufgabe eines anderen Benutzers, etwa *ELO Service*, steht nicht in der eigenen Liste. Die URL `#/task/<Workflow>/<Knoten>/` öffnet eine Aufgabe direkt (**getestet**).
 
 ### ELO for DATEV
 

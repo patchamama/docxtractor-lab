@@ -1,5 +1,6 @@
 // DocXtractor Lab: local web server (127.0.0.1 only) over the PowerShell bridge and the ELO REST API.
 import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
@@ -11,6 +12,7 @@ import { sampleInvoices, randomInvoice, VENDORS } from './lib/invoice.mjs';
 import { discoverIntegration } from './lib/discovery.mjs';
 import { packageAs } from './lib/einvoice.mjs';
 import { invoicePdf, expectedElo } from './lib/invoice.mjs';
+import { tourFile } from './lib/tour.mjs';
 import { learningInvoice, learnFields, buildLearnXml, LEARN_VENDORS, LEARN_RECIPIENT } from './lib/learning.mjs';
 import { extract, buildPrompt, PROVIDERS, SCHEMAS } from './lib/extract.mjs';
 import { createSimulatorBridge, createIxSimulator } from './lib/simulator.mjs';
@@ -25,6 +27,7 @@ const STATIC = {
   '/expect.js': ['public/expect.js', 'text/javascript'],
   '/viewer.js': ['public/viewer.js', 'text/javascript'],
   '/learning.js': ['public/learning.js', 'text/javascript'],
+  '/tour.js': ['public/tour.js', 'text/javascript'],
   '/learning-diff.js': ['public/learning-diff.js', 'text/javascript'],
   '/style.css': ['public/style.css', 'text/css'],
   '/vendor/mermaid.js': ['node_modules/mermaid/dist/mermaid.min.js', 'text/javascript'],
@@ -64,7 +67,17 @@ export function assertLocalRequest(headers, port) {
   if (headers['sec-fetch-site'] && !['same-origin', 'none'].includes(headers['sec-fetch-site'])) throw new HttpError(403, 'Cross-site request refused');
 }
 
-export function createApp({ config = readConfig(), bridge = createBridge(config), elo: realElo = createElo(config), learnBackupDir = join(ROOT, 'runtime', 'learn-backups') } = {}) {
+export function createApp({ config = readConfig(), bridge = createBridge(config), elo: realElo = createElo(config), learnBackupDir = join(ROOT, 'runtime', 'learn-backups'), tourDir = join(ROOT, 'runtime', 'tours'), startTour } = {}) {
+  let tourRunning = false;
+  // The tour runs in its own process: it drives a browser for minutes and must not block this server.
+  const launchTour = (onExit) => {
+    const child = spawn(process.execPath, [join(ROOT, 'scripts', 'guided-tour.mjs')], {
+      cwd: ROOT, stdio: 'ignore', windowsHide: true,
+      env: { ...process.env, ELO_IX_URL: config.eloUrl, ELO_USER: config.eloUser, ELO_PASSWORD: config.eloPassword, ELO_TEST_PARENT_ID: config.eloParentId ?? '1' },
+    });
+    child.on('exit', onExit);
+    child.on('error', onExit);
+  };
   let elo = realElo;
   // Simulator state: in-memory settings, started on first use.
   const envLlm = llmSettingsFromEnv();
@@ -118,6 +131,29 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
   };
 
   const routes = {
+    'GET /api/tours': async () => {
+      const ids = (await readdir(tourDir).catch(() => [])).filter((n) => /^\d{14}$/.test(n)).sort().reverse().slice(0, 20);
+      const tours = [];
+      for (const id of ids) {
+        try {
+          const tour = JSON.parse(await readFile(join(tourDir, id, 'steps.json'), 'utf8'));
+          tours.push({ id, status: tour.status, startedAt: tour.startedAt, steps: tour.steps.length, error: tour.error });
+        } catch { /* a tour that is still being written */ }
+      }
+      return { tours, running: tourRunning };
+    },
+    'POST /api/tour/start': async () => {
+      if (!config.eloUrl || !config.eloUser || !config.eloPassword) throw new HttpError(400, 'ELO_IX_URL, ELO_USER and ELO_PASSWORD must be set in .env');
+      if (tourRunning) throw new HttpError(409, 'A tour is already running');
+      tourRunning = true;
+      try {
+        (startTour ?? launchTour)(() => { tourRunning = false; });
+      } catch (error) {
+        tourRunning = false;
+        throw new HttpError(500, `The tour could not be started: ${error.message}`);
+      }
+      return { started: true };
+    },
     'GET /api/learn/options': async () => ({ vendors: Object.entries(LEARN_VENDORS).map(([id, v]) => ({ id, label: v.label, vendorNo: v.vendorNo })), recipient: LEARN_RECIPIENT, subsystem: 'Invoice4Datev', database: 'DocXtractor_DB', hostId: hostId() }),
     'GET /api/learn/backups': async () => {
       const names = (await readdir(learnBackupDir).catch(() => [])).filter((n) => BACKUP_NAME.test(n)).sort().reverse();
@@ -295,18 +331,30 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
   };
 
   return createServer(async (request, response) => {
-    const send = (status, type, content) => {
+    // Only the tour reports are shown inside this app, so only they may be framed by it.
+    const send = (status, type, content, framing = "'none'") => {
       response.writeHead(status, {
         'content-type': `${type}; charset=utf-8`,
         'cache-control': 'no-store',
         'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src blob:; frame-ancestors 'none'",
+        'content-security-policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' blob:; frame-ancestors ${framing}`,
       });
       response.end(content);
     };
     try {
       assertLocalRequest(request.headers, request.socket.localPort);
       const url = new URL(request.url, 'http://localhost');
+      const tourPath = request.method === 'GET' ? /^\/tours\/(\d{14})\/([^/]+)$/.exec(url.pathname) : null;
+      if (tourPath) {
+        const name = tourFile(tourPath[2]);
+        if (!name) throw new HttpError(404, 'Not found');
+        const type = { png: 'image/png', html: 'text/html', json: 'application/json' }[name.split('.').pop()];
+        try {
+          return send(200, type, await readFile(join(tourDir, tourPath[1], name)), "'self'");
+        } catch {
+          throw new HttpError(404, 'Not found');
+        }
+      }
       if (request.method === 'GET' && STATIC[url.pathname]) {
         const [file, type] = STATIC[url.pathname];
         return send(200, type, await readFile(join(ROOT, file)));

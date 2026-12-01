@@ -179,6 +179,7 @@ The user interface is in English. The header always shows the selected target an
 | **Watcher** | *Start watching* while another system sends | New and changed stacks, files, `import.xml`; *Capture as local sample* | Local copy in `runtime/` |
 | **Compare** | Open after some runs | The last five results side by side, differences highlighted. Lost on page reload | No |
 | **Learning** | Show the learn tables, forget one key (a backup is saved first), send an invoice, teach the correct values with a learn file | What was read, and the learn rows before and after, with SQL to check them | **Yes:** deletes or restores one learn key and writes a learn file (`Invoice4Datev`) |
+| **Guided tour** | Press *Run the tour* | A step-by-step report with a screenshot of the ELO WebClient for each change: the task, the workflow diagram with the active node, the invoice feed and the metadata DocXtractor wrote | **Yes:** files an invoice, starts the ELO for DATEV workflow on it and sets `DX_STATUS` (needs Edge or Chrome) |
 | **Database** | Connect, choose database and table | Databases with access flag, row counts, up to 100 rows; secrets masked | No: `SELECT` only |
 | **License** | Read the license, check a new file, replace it, restart | Type, expiry, days left, limits, features | Yes: needs typing `INSTALL` or confirming |
 | **Logs** | Choose a log file, filter | Highlighted lines, Windows events, log level per component; credentials masked | No |
@@ -584,6 +585,14 @@ With ELO for DATEV there is also a file step: after the formal check ELO creates
 **Why did the next invoice not get better?** We do not know for certain. We tried with two vendors. With one that exists twice in the master data, the vendor stayed empty and the invoice number stayed cut off. With another, DocXtractor kept choosing a different vendor with the same street, although we had taught the right one. This suggests that identifying the vendor depends on the master data and that learning did not change it. The effective `LearnMode` could not be read.
 
 **What happens if nobody verifies?** The stack waits in the state `Verifier`, even when ELO already shows `DX_STATUS = Done` (**tested**). In DATEV the AutoVerifier rejects stacks older than `MaxAgeImageStack` days (2 in the analysed installation) and exports them as `Invoice/Reject` (**code**).
+
+**Can I watch an invoice go through the ELO workflow, with screenshots?** Yes, with the **Guided tour** tab or `node --env-file=.env scripts/guided-tour.mjs`. It files an invoice without `DX_STATUS = Start`, starts `sol.datev.accounting.Base` through the Indexserver API and follows it. For every change it stores the state read from the API and a Playwright screenshot of the WebClient. The report is `runtime/tours/<time>/report.html` (**tested**).
+
+**What did the tour show on our test system?** The workflow runs its automatic nodes by itself and reaches the sub-workflow `Automatic Analysis`, where the node "Extract invoice data" waits for the ELO Automation Services. The task first belongs to *ELO Service* and, after about 25 seconds, to the user the ELOas works as. It then **does not advance**. The feed of the invoice shows an error from ELO Service: `Cannot read property "roles" from undefined (sol.datev.accounting.ix.functions.changeuser.js)`. We forwarded the node ourselves in a demo instance and got the same error from the next node. This points to a **configuration problem of the DATEV solution in that repository**, not to DocXtractor. We did not change that configuration (**tested**; the cause is an inference).
+
+**Why does the tour then set `DX_STATUS` itself?** Because the workflow never reaches its own node "SET: DocXtractor status Start". The tour sets the same value and says so in the report. DocXtractor then answered in about 10 seconds, and the WebClient shows its result in the Form tab.
+
+**Where do I see the active node in the WebClient?** Open **Tasks**, select the task, then **Task → Show workflow**. Finished nodes have a green border, the active one a clock. A task that belongs to another user, for example *ELO Service*, is not in your task list. The URL `#/task/<workflow>/<node>/` opens a task directly (**tested**).
 
 ### ELO for DATEV
 

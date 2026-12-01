@@ -2,6 +2,7 @@ import { renderMarkdown, highlight, escapeHtml } from './markdown.js';
 import { evaluate, analysisValues } from './expect.js';
 import { documentViewer } from './viewer.js';
 import { learningTab } from './learning.js';
+import { tourTab } from './tour.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
 function h(tag, props = {}, ...children) {
@@ -743,7 +744,7 @@ async function docs(view) {
 }
 
 // ---------------------------------------------------------------- Shell
-const TABS = [['Connection', overview], ['Exchange folder', exchange], ['ELO / DATEV', eloTab], ['Textreader', ocrTab], ['Test invoices', testInvoices],['Viewer', viewerTab], ['Simulator', simulatorTab], ['Workflows', workflows], ['Watcher', watcher],['Compare', compare], ['Learning', (view) => learningTab(view, { h, api, card, field, table, busy, code, download })], ['Database', database], ['License', license], ['Logs', logs], ['Documentation', docs]];
+const TABS = [['Connection', overview], ['Exchange folder', exchange], ['ELO / DATEV', eloTab], ['Textreader', ocrTab], ['Test invoices', testInvoices],['Viewer', viewerTab], ['Simulator', simulatorTab], ['Workflows', workflows], ['Watcher', watcher],['Compare', compare], ['Learning', (view) => learningTab(view, { h, api, card, field, table, busy, code, download })], ['Guided tour', (view) => tourTab(view, { h, api, card, busy })], ['Database', database], ['License', license], ['Logs', logs], ['Documentation', docs]];
 // Each tab is built once and kept, so running tests continue while another tab is open.
 const panes = new Map();
 

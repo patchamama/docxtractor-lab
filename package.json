@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Local test bench for ELO DocXtractor and the ELO Textreader.",
-  "engines": { "node": ">=22.5" },
+  "engines": {
+    "node": ">=22.5"
+  },
   "scripts": {
     "start": "node --env-file=.env server.mjs",
     "test": "node --test",
@@ -13,6 +15,7 @@
     "simulator": "node scripts/simulator.mjs"
   },
   "dependencies": {
-    "mermaid": "11.4.1"
+    "mermaid": "11.4.1",
+    "playwright-core": "1.59.1"
   }
 }

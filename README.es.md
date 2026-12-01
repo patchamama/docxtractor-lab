@@ -179,6 +179,7 @@ La interfaz está en inglés. La cabecera muestra siempre el destino elegido y s
 | **Watcher** | *Start watching* mientras otro sistema envía | Lotes nuevos o modificados, archivos, `import.xml`; *Capture as local sample* | Copia local en `runtime/` |
 | **Compare** | Abrir tras varias ejecuciones | Los últimos cinco resultados en paralelo, con diferencias resaltadas. Se pierde al recargar | No |
 | **Learning** | Ver las tablas de aprendizaje, olvidar una clave (antes se guarda un respaldo), enviar una factura y enseñar los valores correctos con un learn file | Lo leído, y las filas aprendidas antes y después, con el SQL para comprobarlas | **Sí:** borra o restaura una clave y escribe un learn file (`Invoice4Datev`) |
+| **Guided tour** | Pulsar *Run the tour* | Un informe paso a paso con una captura del WebClient de ELO por cada cambio: la tarea, el diagrama del workflow con el nodo activo, el feed de la factura y los metadatos que escribió DocXtractor | **Sí:** archiva una factura, inicia sobre ella el workflow de ELO for DATEV y escribe `DX_STATUS` (requiere Edge o Chrome) |
 | **Database** | Conectar y elegir base y tabla | Bases con indicador de acceso, número de filas, hasta 100 filas; secretos ocultos | No: solo `SELECT` |
 | **License** | Leer la licencia, revisar un archivo nuevo, reemplazarla, reiniciar | Tipo, vencimiento, días restantes, límites, funciones | Sí: exige escribir `INSTALL` o confirmar |
 | **Logs** | Elegir un log y filtrar | Líneas resaltadas, eventos de Windows, nivel de log por componente; credenciales ocultas | No |
@@ -584,6 +585,14 @@ En ELO for DATEV hay además un paso por archivos: tras la revisión formal, ELO
 **¿Por qué no mejoró la factura siguiente?** No lo sabemos con certeza. Probamos con dos creditores. Con uno que está dos veces en los datos maestros, el creditor siguió vacío y el número de factura siguió cortado. Con otro, DocXtractor siguió eligiendo un creditor distinto con la misma calle, aunque le habíamos enseñado el correcto. Esto sugiere que la identificación del creditor depende de los datos maestros y que el aprendizaje no la cambió. No pudimos leer el `LearnMode` efectivo.
 
 **¿Qué pasa si nadie verifica?** El lote espera en estado `Verifier`, aunque ELO ya muestre `DX_STATUS = Done` (**probado**). En DATEV, el AutoVerifier rechaza los lotes con más de `MaxAgeImageStack` días (2 en la instalación analizada) y los exporta como `Invoice/Reject` (**código**).
+
+**¿Puedo ver una factura recorrer el workflow de ELO, con capturas?** Sí, con la pestaña **Guided tour** o con `node --env-file=.env scripts/guided-tour.mjs`. Archiva una factura sin `DX_STATUS = Start`, inicia `sol.datev.accounting.Base` por la API del Indexserver y lo sigue. Por cada cambio guarda el estado leído de la API y una captura del WebClient hecha con Playwright. El informe queda en `runtime/tours/<hora>/report.html` (**probado**).
+
+**¿Qué mostró el recorrido en nuestro sistema de pruebas?** El workflow ejecuta solo sus nodos automáticos y llega al subworkflow `Automatic Analysis`, donde el nodo "Extract invoice data" espera a los ELO Automation Services. La tarea es primero de *ELO Service* y, tras unos 25 segundos, del usuario con el que trabaja ELOas. Después **no avanza**. El feed de la factura muestra un error de ELO Service: `Cannot read property "roles" from undefined (sol.datev.accounting.ix.functions.changeuser.js)`. Reenviamos el nodo nosotros en una instancia de demostración y el nodo siguiente dio el mismo error. Esto apunta a un **problema de configuración de la solución DATEV en ese repositorio**, no a DocXtractor. No cambiamos esa configuración (**probado**; la causa es una inferencia).
+
+**¿Por qué entonces el recorrido escribe `DX_STATUS` por su cuenta?** Porque el workflow nunca llega a su propio nodo "SET: DocXtractor status Start". El recorrido escribe el mismo valor y lo indica en el informe. DocXtractor respondió en unos 10 segundos y el WebClient muestra el resultado en la pestaña Form.
+
+**¿Dónde veo el nodo activo en el WebClient?** Abre **Tasks**, selecciona la tarea y luego **Task → Show workflow**. Los nodos terminados tienen borde verde y el activo un reloj. Una tarea de otro usuario, por ejemplo *ELO Service*, no aparece en tu lista. La URL `#/task/<workflow>/<nodo>/` abre una tarea directamente (**probado**).
 
 ### ELO for DATEV
 
