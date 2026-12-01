@@ -47,6 +47,14 @@ $endpoints = @(Get-CimInstance Win32_Service -Filter "Name LIKE 'ELO-%'" | ForEa
 $dx = if ($found.Count) { $found[0] } else { $null }
 $www = if ($dx) { Join-Path $dx 'System\www\smartFIX\Clients' } else { '' }
 $clients = @(if ($dx -and (Test-Path -LiteralPath $www)) { Get-ChildItem -LiteralPath $www -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'index.html') } | ForEach-Object Name })
+# The web clients are served by IIS on port 80 (a login answer, 401, also means that the page exists).
+$webClients = @(foreach ($c in $clients) {
+    $answers = $false
+    try { Invoke-WebRequest -Uri "http://localhost/smartFIX/Clients/$c/" -UseBasicParsing -TimeoutSec 4 -MaximumRedirection 0 -ErrorAction Stop | Out-Null; $answers = $true }
+    # Only a redirect or a login request shows that IIS serves the page; 404 or 500 do not.
+    catch { $code = [int]$_.Exception.Response.StatusCode; if ($code -in 301, 302, 303, 307, 308, 401, 403) { $answers = $true } }
+    if ($answers) { @{ name = $c; port = 80 } }
+})
 $webProcesses = @(if ($dx) {
     $prefix = "$dx\"
     Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$prefix*" -and $_.Name -match '^(shell2http|WebService|nginx|httpd)' } | ForEach-Object {
@@ -68,6 +76,6 @@ $addresses = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddres
 @{
     computer = $env:COMPUTERNAME
     installs = $installs
-    docx = @{ clients = $clients; workbench = $workbench; web = $webProcesses }
+    docx = @{ clients = $clients; webClients = $webClients; workbench = $workbench; web = $webProcesses }
     elo = @{ endpoints = $endpoints; services = $eloServices; textreader = [bool]($eloServices | Where-Object { $_.name -like 'ELO-Textreader*' }); ixRepositories = $repositories; addresses = $addresses }
 } | ConvertTo-Json -Depth 6 -Compress

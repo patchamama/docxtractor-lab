@@ -50,6 +50,48 @@ function Set-VmPower($power) {
     @{ name = $vm.Name; state = [string](Get-VM -Name $vm.Name).State } | ConvertTo-Json -Compress
 }
 
+# Opens a folder in the Explorer of this computer. A folder of a VM is reached through its administrative
+# share, with the account of that VM; nothing is changed on the VM.
+function Open-Folder($a, $credential) {
+    if ($a.unc) {
+        $pattern = '^\\\\\d{1,3}(\.\d{1,3}){3}\\[A-Za-z]\$(\\[^\\<>:"|?*]+)*$'
+        $share = '^\\\\\d{1,3}(\.\d{1,3}){3}\\[A-Za-z]\$$'
+        if ([string]$a.unc -notmatch $pattern -or [string]$a.share -notmatch $share -or ([string]$a.unc -split '\\') -contains '..') { throw 'Invalid folder' }
+        # An unreachable address would block the bridge for a long time: ask the file-sharing port first.
+        $address = ([string]$a.share -split '\\')[2]
+        $tcp = New-Object Net.Sockets.TcpClient
+        try {
+            $pending = $tcp.BeginConnect($address, 445, $null, $null)
+            if (-not $pending.AsyncWaitHandle.WaitOne(4000)) { throw "$address does not answer on the file-sharing port (445)" }
+            $tcp.EndConnect($pending)
+        } finally { $tcp.Close() }
+        $existing = Get-SmbMapping | Where-Object { $_.RemotePath -eq [string]$a.share }
+        # A connection that is no longer usable is replaced; a working one is reused.
+        if ($existing -and $existing.Status -ne 'OK') {
+            Remove-SmbMapping -RemotePath ([string]$a.share) -Force -UpdateProfile -ErrorAction SilentlyContinue
+            $existing = $null
+        }
+        if (-not $existing) {
+            if (-not $credential.password) { throw 'No account for this machine' }
+            try {
+                New-SmbMapping -RemotePath ([string]$a.share) -UserName ([string]$a.user) -Password ([string]$credential.password) -Persistent $false -ErrorAction Stop | Out-Null
+            } catch {
+                if ($_.Exception.Message -match '1219|mehrfache|multiple connections') {
+                    throw "Windows already has a connection to $address with another account. Close it (net use $([string]$a.share) /delete) and try again."
+                }
+                throw
+            }
+        }
+        $path = [string]$a.unc
+    } else {
+        $path = [string]$a.path
+        if ($path -notmatch '^[A-Za-z]:\\' -or ($path -split '\\') -contains '..') { throw 'Invalid folder' }
+    }
+    if (-not (Test-Path -LiteralPath $path -PathType Container)) { throw "The folder $path does not exist yet" }
+    Start-Process explorer.exe -ArgumentList ('"' + $path + '"')
+    @{ opened = $path } | ConvertTo-Json -Compress
+}
+
 while ($null -ne ($line = [Console]::In.ReadLine())) {
     $request = $null
     try {
@@ -59,6 +101,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         }
         if ($request.action -eq 'discover') {
             $out = Find-Machines
+        } elseif ($request.action -eq 'open-folder') {
+            $out = Open-Folder $request.args $request.credential
         } elseif ($request.action -eq 'vm-power') {
             $out = Set-VmPower $request.args
         } else {

@@ -75,3 +75,12 @@ test('a machine cannot produce an endless list of links', () => {
   const many = { type: 'vm', addresses: ['10.0.0.5'], elo: { endpoints: Array.from({ length: 50 }, (_, i) => ({ http: 9000 + i, webapps: ['AdminConsole'] })) }, docx: {} };
   assert.equal(buildLinks(many).links.length, 30);
 });
+
+test('only addresses of a private network are used, for links and for shares', () => {
+  for (const address of ['8.8.8.8', '203.0.113.9', '172.32.0.1', '11.0.0.1']) {
+    assert.deepEqual(buildLinks({ type: 'vm', addresses: [address], elo: PROBE.elo, docx: PROBE.docx }).links, [], address);
+  }
+  for (const address of ['10.1.2.3', '172.16.0.5', '172.31.255.1', '192.168.0.9']) {
+    assert.ok(buildLinks({ type: 'vm', addresses: [address], elo: PROBE.elo, docx: {} }).links.length > 0, address);
+  }
+});

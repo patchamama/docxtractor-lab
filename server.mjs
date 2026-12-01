@@ -13,7 +13,7 @@ import { discoverIntegration } from './lib/discovery.mjs';
 import { packageAs } from './lib/einvoice.mjs';
 import { invoicePdf, expectedElo } from './lib/invoice.mjs';
 import { tourFile } from './lib/tour.mjs';
-import { loadHints, suggestFor, validBrowsePath, validVmName, buildLinks, checkLinks, usableAddress } from './lib/connection.mjs';
+import { loadHints, suggestFor, validBrowsePath, validVmName, buildLinks, checkLinks, usableAddress, uncFor } from './lib/connection.mjs';
 import { learningInvoice, learnFields, buildLearnXml, LEARN_VENDORS, LEARN_RECIPIENT } from './lib/learning.mjs';
 import { extract, buildPrompt, PROVIDERS, SCHEMAS } from './lib/extract.mjs';
 import { createSimulatorBridge, createIxSimulator } from './lib/simulator.mjs';
@@ -30,6 +30,9 @@ const STATIC = {
   '/learning.js': ['public/learning.js', 'text/javascript'],
   '/tour.js': ['public/tour.js', 'text/javascript'],
   '/connection.js': ['public/connection.js', 'text/javascript'],
+  '/wait.js': ['public/wait.js', 'text/javascript'],
+  '/logview.js': ['public/logview.js', 'text/javascript'],
+  '/filemodal.js': ['public/filemodal.js', 'text/javascript'],
   '/connection-pick.js': ['public/connection-pick.js', 'text/javascript'],
   '/learning-diff.js': ['public/learning-diff.js', 'text/javascript'],
   '/style.css': ['public/style.css', 'text/css'],
@@ -87,6 +90,7 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
   const credentials = new Map();
   // Addresses each machine reported when it was probed, keyed by machine name.
   const probeHosts = new Map();
+  const probeComputers = new Map();
   const list = (value) => (Array.isArray(value) ? value : []);
   const machineKey = (type, name) => (type === 'local' ? 'local' : `vm:${name}`);
   const hints = () => loadHints(hintsFile);
@@ -266,6 +270,7 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
       const probe = await bridge.run('probe', { dxRoot: body.dxRoot || config.dxRoot }, machine, 120_000, credential);
       if (credential) credentials.set(machineKey(machine.type, machine.name), credential);
       // The addresses this machine reported, for deciding later where a saved account may be sent.
+      probeComputers.set(machine.name ?? 'local', String(probe.computer));
       probeHosts.set(machine.type === 'local' ? String(probe.computer) : machine.name, new Set(machine.type === 'local' ? ['localhost'] : list(probe.elo?.addresses).filter(usableAddress)));
       const hint = suggestFor(machine.name, hints());
       const { links, installed } = buildLinks({ type: machine.type, addresses: probe.elo?.addresses, elo: probe.elo, docx: probe.docx });
@@ -387,6 +392,35 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
       const names = await readdir(base).catch(() => []);
       return { captures: await Promise.all(names.map(async (name) => ({ name, files: await readdir(join(base, name)) }))) };
     },
+    // Opens a folder of the DocXtractor installation in the Explorer of this computer. The path is built here from
+    // the selected installation; the browser only says which Exchange folder or stack it means.
+    'POST /api/open-folder': async (body) => {
+      if (target.type === 'simulator') throw new HttpError(400, 'The simulator has no folders');
+      if (!['exchange', 'stack'].includes(body.kind)) throw new HttpError(400, 'Choose the Exchange folder or a stack');
+      // Only real strings: String(undefined) would pass as the word "undefined".
+      if (typeof body.subsystem !== 'string' || !/^\w{1,40}$/.test(body.subsystem)) throw new HttpError(400, 'Invalid subsystem');
+      if (body.kind === 'stack' && (typeof body.stackId !== 'string' || !/^[\w.-]{1,80}$/.test(body.stackId) || body.stackId.includes('..'))) throw new HttpError(400, 'Invalid stack ID');
+      const bs = String.fromCharCode(92);
+      const folder = `${dxRoot.replace(/[\\/]+$/, '')}${bs}${body.subsystem}${bs}Exchange${body.kind === 'stack' ? bs + body.stackId : ''}`;
+      if (target.type === 'local') return bridge.run('open-folder', { path: folder }, { type: 'local' }, 30_000);
+      // A VM: its folders are reached through its administrative share, with the account kept for it.
+      const address = [...(probeHosts.get(target.name) ?? [])][0];
+      const credential = credentials.get(machineKey(target.type, target.name));
+      if (!address || !credential) throw new HttpError(409, 'Look inside the machine first (Connection tab, step 1): its address and account are needed to open its folders');
+      const unc = uncFor(address, folder);
+      if (!unc) throw new HttpError(400, 'This folder cannot be reached through a share');
+      const share = unc.split(bs).slice(0, 4).join(bs);
+      // An account that already names its domain or machine is used as it is.
+      const account = /[\@]/.test(credential.user) ? credential.user : `${probeComputers.get(target.name) ?? target.name}${bs}${credential.user}`;
+      return bridge.run('open-folder', { unc, share, user: account }, { type: 'local' }, 60_000, credential);
+    },
+    // Log lines about one stack, in the logs of its subsystem and of the coordinator.
+    'GET /api/logs/related': async (_, query) => {
+      const subsystem = String(query.get('subsystem') ?? '');
+      const stackId = String(query.get('stackId') ?? '');
+      if (!/^\w{1,40}$/.test(subsystem) || !/^[\w.-]{1,80}$/.test(stackId) || stackId.includes('..')) throw new HttpError(400, 'Give a subsystem and a stack ID');
+      return dx('logs', { subsystem, stackId });
+    },
     'GET /api/logs': async (_, query) => dx('logs', query.get('file')
       ? { file: query.get('file'), lines: Number(query.get('lines')) || 300, filter: query.get('filter') ?? '' }
       : {}),
@@ -442,7 +476,7 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
         'content-type': `${type}; charset=utf-8`,
         'cache-control': 'no-store',
         'x-content-type-options': 'nosniff',
-        'content-security-policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' blob:; frame-ancestors ${framing}`,
+        'content-security-policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; frame-ancestors ${framing}`,
       });
       response.end(content);
     };

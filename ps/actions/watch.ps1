@@ -2,7 +2,8 @@ param([string]$ArgsJson)
 # Snapshot of every Exchange directory: recent stacks, their trigger state, files and import.xml.
 $a = $ArgsJson | ConvertFrom-Json
 $stacks = @()
-foreach ($sub in Get-ChildItem $a.dxRoot -Directory) {
+if (-not (Test-Path -LiteralPath $a.dxRoot -PathType Container)) { throw "The folder $($a.dxRoot) does not exist on this machine. Choose the machine and folder of DocXtractor in the Connection tab." }
+foreach ($sub in Get-ChildItem -LiteralPath $a.dxRoot -Directory) {
     $exchange = Join-Path $sub.FullName 'Exchange'
     if (-not (Test-Path -LiteralPath $exchange)) { continue }
     $triggers = @{}

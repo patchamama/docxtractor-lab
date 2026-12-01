@@ -42,6 +42,14 @@ pre code { background: none; padding: 0; }
 .markdown { max-width: 980px; } .markdown table { margin: 8px 0; } .markdown th { position: static; } .markdown h1 { font-size: 24px; } .markdown h2 { margin-top: 24px; border-bottom: 1px solid var(--line); }
 .mermaid { background: #fff; border-radius: 8px; padding: 10px; overflow-x: auto; }
 label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 13px; margin: 6px 0; }
+.waiting { display: flex; align-items: center; gap: 6px; color: var(--muted); margin: 6px 0; }
+.waiting .clock { font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; }
+.waiting.done .spin { animation: none; border-top-color: var(--ok); }
+.spin { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; display: inline-block; animation: rotate 0.9s linear infinite; }
+@keyframes rotate { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; border-top-color: var(--accent); border-right-color: var(--accent); } }
+dialog.file-modal { width: min(1100px, 96vw); }
+dialog.file-modal pre { max-height: 62vh; }
 dialog { width: min(760px, 94vw); max-height: 86vh; overflow: auto; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog a { color: var(--accent); text-decoration: none; font-weight: 600; }

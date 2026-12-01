@@ -4,6 +4,9 @@ import { documentViewer } from './viewer.js';
 import { learningTab } from './learning.js';
 import { tourTab } from './tour.js';
 import { connectionCards } from './connection.js';
+import { waiting, formatElapsed, guardedRefresh } from './wait.js';
+import { colorLog } from './logview.js';
+import { openFileModal } from './filemodal.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
 function h(tag, props = {}, ...children) {
@@ -40,7 +43,8 @@ const table = (columns, rows, rowClass) => h('div', { class: 'scroll' }, h('tabl
   h('tbody', {}, rows.map((r, i) => h('tr', { class: rowClass?.(i) }, r.map((c, j) => h('td', { class: j === 1 ? 'value' : '' }, c instanceof Node ? c : String(c ?? ''))))))));
 
 async function busy(target, task, text = 'Working...') {
-  target.replaceChildren(h('p', { class: 'hint' }, text));
+  // A spinner and the time that has passed: a slow step must never look frozen.
+  target.replaceChildren(waiting(h, text));
   try {
     await task();
   } catch (error) {
@@ -154,6 +158,7 @@ async function exchange(view) {
   const priority = h('input', { type: 'number', min: 1, max: 9, value: 5, style: 'width:70px' });
   const preview = h('div');
   const output = h('div');
+  const folderMessage = h('span', { class: 'hint' });
   subsystem.addEventListener('change', () => { category.value = subsystem.value; });
   const request = async () => ({ files: await readFiles(files), subsystem: subsystem.value, category: category.value, mode: mode.value, priority: priority.value });
 
@@ -176,7 +181,18 @@ async function exchange(view) {
     h('p', { class: 'hint' }, 'The app creates a folder per stack in <root>\\<subsystem>\\Exchange, copies the files, writes import.xml and finally the empty trigger file. The importer polls every few seconds (Invoice: 60 s).'),
     h('div', { class: 'row' }, field('Invoices (one or many)', files), field('Subsystem', subsystem), field('Category', category), field('Stacking', mode), field('Priority', priority),
       h('button', { onclick: showPreview }, 'Review trigger and import.xml'), h('button', { class: 'primary', onclick: send }, 'Send to DocXtractor')),
+    h('p', {}, h('button', { onclick: async () => { folderMessage.textContent = await openFolderOf({ kind: 'exchange', subsystem: subsystem.value }); } }, 'Open the Exchange folder of this subsystem'), ' ', folderMessage),
     flow(EXCHANGE_STEPS, -1), preview), output);
+}
+
+// Opens a folder of the DocXtractor installation in the Explorer of this computer (also for a VM, through its share).
+async function openFolderOf(body) {
+  try {
+    await api('/api/open-folder', body);
+    return 'Opened in the Explorer of this computer.';
+  } catch (error) {
+    return `Could not open it: ${error.message}`;
+  }
 }
 
 function follow(box, stack) {
@@ -185,8 +201,33 @@ function follow(box, stack) {
     h('p', {}, h('span', { class: 'badge' }, s.step), h('code', {}, s.path), s.originalName ? ` from ${s.originalName}` : '', s.bytes !== undefined ? ` (${s.bytes} bytes)` : ''),
     s.step === 'import-xml' ? code(s.content, 'xml') : null,
     s.step === 'trigger-file' ? h('p', { class: 'hint' }, 'The trigger is an empty file. Its name carries the stack ID, its suffix carries the state, and DocXtractor renames it as it works.') : null)));
-  box.append(steps, live);
+  const folderMessage = h('span', { class: 'hint' });
+  const logsBox = h('div');
+  box.append(
+    h('div', { class: 'row' },
+      h('button', { onclick: async () => { folderMessage.textContent = await openFolderOf({ kind: 'stack', subsystem: stack.subsystem, stackId: stack.stackId }); } }, 'Open the stack folder'),
+      h('button', { onclick: async () => { folderMessage.textContent = await openFolderOf({ kind: 'exchange', subsystem: stack.subsystem }); } }, 'Open the Exchange folder'),
+      folderMessage),
+    steps, live, logsBox);
   const started = Date.now();
+  const wait = waiting(h, 'Waiting for DocXtractor', { since: started });
+  // The log lines that mention this stack, coloured; refreshed while the stack is processed.
+  let lastLogs = 0;
+  // One request at a time: reading logs is slow on a big installation and must never pile up.
+  const refreshLogs = guardedRefresh(async () => {
+    lastLogs = Date.now();
+    const title = h('h3', {}, 'Log lines about this stack');
+    try {
+      const data = await api(`/api/logs/related?subsystem=${encodeURIComponent(stack.subsystem)}&stackId=${encodeURIComponent(stack.stackId)}`);
+      const found = list(data.files);
+      logsBox.replaceChildren(title, ...(found.length
+        ? found.map((f) => h('details', { open: true }, h('summary', {}, `${f.file} (${list(f.lines).length} lines)`), h('pre', { html: list(f.lines).map((l) => colorLog(l, stack.stackId)).join('\n') })))
+        : [h('p', { class: 'hint' }, 'No log line mentions this stack yet. Components write logs at the level set in System\\Config\\Components.cfg: NoLog writes nothing (see the Logs tab).')]));
+    } catch (error) {
+      logsBox.replaceChildren(title, errorBox(error));
+    }
+  });
+  refreshLogs();
   (async () => {
     while (box.isConnected && Date.now() - started < 15 * 60_000) {
       try {
@@ -194,14 +235,21 @@ function follow(box, stack) {
         const failed = s.state.phase.endsWith('error');
         // Only Invoice has the lab hook that writes analysis JSON; elsewhere the import marker is the last visible step.
         const stop = s.state.done || (stack.subsystem !== 'Invoice' && s.state.phase === 'analysing' && list(s.files).some((f) => f.name.endsWith('.sft')));
+        wait.setText(`Phase: ${s.state.phase}`);
+        if (stop || failed) wait.stop();
+        const viewFile = (f) => h('button', { onclick: () => openFileModal({
+          h, api, subsystem: stack.subsystem, stackId: stack.stackId, name: f.name,
+          onOpenFolder: () => openFolderOf({ kind: 'stack', subsystem: stack.subsystem, stackId: stack.stackId }),
+        }) }, 'View');
         live.replaceChildren(
           flow(EXCHANGE_STEPS, s.state.step, { failed, finished: stop }),
-          h('p', {}, `Phase: ${s.state.phase}. Waiting ${Math.round((Date.now() - started) / 1000)} s.`),
-          h('details', {}, h('summary', {}, 'Files in the stack folder and trigger state'),
+          stop || failed ? h('p', {}, `Phase: ${s.state.phase}, after ${formatElapsed(Date.now() - started)}.`) : wait,
+          h('details', { open: true }, h('summary', {}, 'Files in the stack folder and trigger state'),
             h('p', {}, h('code', {}, s.directory)),
-            table(['File', 'Bytes', 'Time'], [...list(s.triggers).map((t) => [`..\\${t.name}`, 0, t.time]), ...list(s.files).map((f) => [f.name, f.bytes, f.time])])),
+            table(['File', 'Bytes', 'Time', ''], [...list(s.triggers).map((t) => [`..\\${t.name}`, 0, t.time, '']), ...list(s.files).map((f) => [f.name, f.bytes, f.time, viewFile(f)])])),
           ...list(s.results).slice(0, 1).map(resultView),
           ...list(s.results).filter((r) => r.xmlRows).slice(0, 1).map(resultView));
+        if (stop || failed || Date.now() - lastLogs > 15_000) refreshLogs();
         if (stop) {
           const best = list(s.results).find((r) => r.analysis);
           if (best) remember(`Exchange ${stack.subsystem} ${list(stack.steps).find((x) => x.originalName)?.originalName ?? stack.stackId}`, Object.fromEntries(best.analysis.fields.map((f) => [f.name, String(f.value)])));
@@ -235,14 +283,17 @@ async function eloTab(view) {
       list(sent.trace).map((t, i) => h('details', {}, h('summary', {}, `${i + 1}. ${t.operation} -> HTTP ${t.status}${t.ms ? ` in ${t.ms} ms` : ''}`),
         t.curl ? code(t.curl, 'bash') : h('code', {}, t.url), t.response !== undefined ? code(JSON.stringify(t.response, null, 2).slice(0, 4000), 'json') : null))));
     const started = Date.now();
+    const wait = waiting(h, 'Waiting for DocXtractor', { since: started });
     while (live.isConnected && Date.now() - started < 10 * 60_000) {
       const object = await api(`/api/elo/object?id=${sent.containerId}`);
       const status = object.fields.DX_STATUS ?? '';
       const failed = /kann nicht|fehler|error/i.test(status);
       const done = /^done$/i.test(status);
       const step = done ? 5 : failed || /verarbeitung|importiert/i.test(status) ? 4 : 3;
+      wait.setText(`DX_STATUS: ${status || 'not set yet'}`);
+      if (done || failed) wait.stop();
       live.replaceChildren(flow(ELO_STEPS, step, { failed, finished: done }),
-        h('p', {}, `DX_STATUS: ${status}. Waiting ${Math.round((Date.now() - started) / 1000)} s.`),
+        done || failed ? h('p', {}, `DX_STATUS: ${status}, after ${formatElapsed(Date.now() - started)}.`) : wait,
         h('h3', {}, 'Metadata DocXtractor wrote to ELO'),
         table(['Field', 'Value'], Object.entries(object.fields)));
       if (done || failed) {
@@ -293,7 +344,7 @@ async function waitForExchange(sample, note) {
   const started = Date.now();
   while (Date.now() - started < 6 * 60_000) {
     const state = await api(`/api/stack?subsystem=Invoice&stackId=${stackId}`);
-    note(`${stackId}: ${state.state.phase}, ${Math.round((Date.now() - started) / 1000)} s`);
+    note(`${stackId}: ${state.state.phase}`);
     const result = list(state.results).find((r) => r.analysis);
     if (result) return analysisValues(result.analysis);
     if (state.state.phase.endsWith('error')) throw new Error(state.state.phase);
@@ -308,7 +359,7 @@ async function waitForElo(sample, note) {
   while (Date.now() - started < 6 * 60_000) {
     const object = await api(`/api/elo/object?id=${sent.containerId}`);
     const status = object.fields.DX_STATUS ?? '';
-    note(`object ${sent.containerId}: ${status}, ${Math.round((Date.now() - started) / 1000)} s`);
+    note(`object ${sent.containerId}: ${status || 'waiting for DX_STATUS'}`);
     if (/^done$/i.test(status)) return object.fields;
     if (/kann nicht|fehler|error/i.test(status)) throw new Error(status);
     await sleep(5000);
@@ -357,15 +408,17 @@ async function testInvoices(view, format = 'pdf') {
     summary.map((r) => [r.invoice, r.engine, r.matched, h('span', { class: r.percent === 100 ? 'ok' : r.percent >= 70 ? 'warn' : 'bad' }, r.score)])));
 
   const runOne = async (sample, engine) => {
-    const progress = h('p', { class: 'hint' }, 'Starting...');
+    const progress = waiting(h, 'Starting...');
     const box = card(`${sample.invoice.title}: ${ENGINES[engine].label}`, progress);
     output.prepend(box);
     const entry = { invoice: sample.fileName, engine: ENGINES[engine].label, matched: '', score: 'failed', percent: 0 };
     try {
-      const actual = await ENGINES[engine].run(sample, (message) => { progress.textContent = message; });
+      const actual = await ENGINES[engine].run(sample, (message) => progress.setText(message));
       const verdict = evaluate(sample.expected[engine], actual);
       Object.assign(entry, { matched: `${verdict.matched} / ${verdict.total}`, score: `${verdict.percent} %`, percent: verdict.percent });
-      progress.textContent = `${verdict.matched} of ${verdict.total} expected values matched (${verdict.percent} %).`;
+      progress.stop();
+      progress.className = 'hint';
+      progress.textContent =`${verdict.matched} of ${verdict.total} expected values matched (${verdict.percent} %).`;
       box.append(
         table(['Field', 'Expected', 'Returned', 'Status'], verdict.rows.map((r) => [r.field, r.expected, r.actual, h('span', { class: r.status === 'match' ? 'ok' : r.status === 'mismatch' ? 'bad' : 'warn' }, r.status)]), (i) => (verdict.rows[i].status === 'match' ? '' : 'differs')),
         typeof actual === 'string' ? h('details', {}, h('summary', {}, 'Full text returned'), h('pre', {}, actual)) : h('details', {}, h('summary', {}, 'All values returned'), code(JSON.stringify(actual, null, 2), 'json')));
@@ -672,15 +725,6 @@ async function license(view) {
 }
 
 // ---------------------------------------------------------------- Logs
-function colorLog(line, needle) {
-  const level = /(\d[EF]\d\d:\d\d:\d\d)|error|fehler|exception|assert/i.test(line) ? 'log-error' : /\dW\d\d:\d\d:\d\d|warn/i.test(line) ? 'log-warn' : '';
-  let html = escapeHtml(line).replace(/(\d\d:\d\d:\d\d(\.\d+)?|\d{4}-\d\d-\d\dT[\d:]+)/g, '<span class="log-time">$1</span>');
-  if (needle) {
-    const pattern = new RegExp(escapeHtml(needle).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-    html = html.split(/(<[^>]+>)/).map((part) => (part.startsWith('<') ? part : part.replace(pattern, '<mark>$&</mark>'))).join('');
-  }
-  return `<span class="${level}">${html}</span>`;
-}
 
 async function logs(view) {
   const files = select([]);

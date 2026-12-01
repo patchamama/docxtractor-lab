@@ -1,6 +1,7 @@
 // Learning tab: see what DocXtractor has learned, remove one entry, send an invoice,
 // "verify" it with a learn file and compare the learn tables before and after.
 import { diffLearn } from './learning-diff.js';
+import { waiting } from './wait.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const list = (value) => [value ?? []].flat();
@@ -72,7 +73,7 @@ export async function learningTab(view, { h, api, card, field, table, busy, code
     const request = { vendor: vendor.value, number: number.value, seed: Number(number.value.replace(/\D/g, '')) || 1 };
     const sample = await api('/api/learn/invoice', request);
     const sent = await api('/api/elo/send', { name: sample.name, base64: sample.base64, docType: 'INCOMING' });
-    const progress = h('p', { class: 'hint' }, `Sent as ELO object ${sent.containerId}. Waiting for DX_STATUS...`);
+    const progress = waiting(h, `Sent as ELO object ${sent.containerId}. Waiting for DX_STATUS`);
     sendBox.replaceChildren(progress);
     let object;
     for (let i = 0; i < 60; i += 1) {
@@ -99,7 +100,7 @@ export async function learningTab(view, { h, api, card, field, table, busy, code
       const used = mine.baseline.login;
       const before = await read(used);
       const written = await api('/api/learn/teach', { ...mine.request, guid: mine.guid, hostId: mine.baseline.hostId, fields: names.map((name) => ({ name, value: inputs.get(name).value })) });
-      const note = h('p', { class: 'hint' }, `Learn file written to ${written.file}. Waiting for the AutoVerifier...`);
+      const note = waiting(h, `Learn file written to ${written.file}. Waiting for the AutoVerifier`);
       status.replaceChildren(note, h('details', {}, h('summary', {}, 'Learn file'), code(written.xml, 'xml')));
       let state;
       for (let i = 0; i < 36; i += 1) {
@@ -108,6 +109,7 @@ export async function learningTab(view, { h, api, card, field, table, busy, code
         if (!list(state.files).some((f) => f.endsWith('.xml'))) break;
       }
       const leftover = list(state.files);
+      note.stop();
       note.textContent = leftover.length ? `The AutoVerifier left: ${leftover.join(', ')} (see the Logs tab)` : 'The AutoVerifier consumed the learn file.';
       note.className = leftover.length ? 'bad' : 'ok';
       await sleep(5000); // the LearnModule runs after the verification

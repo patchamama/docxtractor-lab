@@ -1,6 +1,7 @@
 param([string]$ArgsJson)
 $a = $ArgsJson | ConvertFrom-Json
 $root = $a.dxRoot
+if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw "The folder $root does not exist on this machine. Choose the machine and folder of DocXtractor in the Connection tab." }
 $services = @(Get-Service 'smartFIX CoordinatorKernel', 'smartFIX Activator', 'MSSQL$*', 'ELO-Textreader*' -ErrorAction SilentlyContinue |
     ForEach-Object { @{ name = $_.Name; status = [string]$_.Status } })
 $components = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$root\*" -and $_.CommandLine -match '-ComponentName (\S+)' } |

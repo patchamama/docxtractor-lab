@@ -2,6 +2,8 @@
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const list = (value) => [value ?? []].flat();
 
+import { waiting } from './wait.js';
+
 export async function tourTab(view, { h, api, card, busy }) {
   const status = h('div');
   const report = h('div');
@@ -15,7 +17,8 @@ export async function tourTab(view, { h, api, card, busy }) {
 
   async function refresh() {
     const data = await api('/api/tours');
-    status.replaceChildren(h('p', { class: data.running ? 'warn' : 'hint' }, data.running ? 'A tour is running. The report below updates by itself.' : 'No tour is running.'));
+    const since = Date.parse(list(data.tours)[0]?.startedAt) || Date.now();
+    status.replaceChildren(data.running ? waiting(h, 'A tour is running. The report below updates by itself', { since }) : h('p', { class: 'hint' }, 'No tour is running.'));
     history.replaceChildren(list(data.tours).length ? h('div', { class: 'row' }, list(data.tours).map((t) => h('button', { onclick: () => draw(t.id) },
       `${t.id.slice(8, 10)}:${t.id.slice(10, 12)} · ${t.status} · ${t.steps} steps`))) : h('p', { class: 'hint' }, 'No tours yet.'));
     const latest = list(data.tours)[0];

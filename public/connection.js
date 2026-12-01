@@ -1,5 +1,6 @@
 // Connection wizard: 1 machine and credentials, 2 DocXtractor folder, 3 ELO and Textreader, 4 web applications.
 import { pickAutomatic } from './connection-pick.js';
+import { waiting } from './wait.js';
 
 const list = (value) => [value ?? []].flat();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -49,7 +50,7 @@ export function connectionCards({ h, api, card, field, table, busy, onSelected }
       const word = op === 'stop' ? 'shut down' : 'start';
       const warning = op === 'stop' ? '\nWhatever runs inside is interrupted (a graceful shutdown, never a forced one).' : '\nIt needs free memory on this computer.';
       if (!window.confirm(`${word[0].toUpperCase()}${word.slice(1)} the VM "${t.name}"?${warning}`)) return;
-      machines.replaceChildren(h('p', { class: 'hint' }, `${op === 'stop' ? 'Shutting down' : 'Starting'} ${t.name}... this can take a few minutes.`));
+      machines.replaceChildren(waiting(h, `${op === 'stop' ? 'Shutting down' : 'Starting'} ${t.name}; this can take a few minutes`));
       try {
         await api('/api/vm/power', { name: t.name, op, confirm: 'POWER' });
         if (op === 'stop' && same(machine, t)) { machine = null; probe = null; login.replaceChildren(); inside.replaceChildren(); folders.replaceChildren(); }
@@ -114,13 +115,13 @@ export function connectionCards({ h, api, card, field, table, busy, onSelected }
   // Looks into every running machine whose credentials are known, then picks the only candidate.
   async function autoScan(rows) {
     const candidates = rows.filter((t) => t.state === 'Running' && (t.type === 'local' || t.suggestedUser || t.credentialsKept));
-    const waiting = rows.filter((t) => t.state === 'Running' && !candidates.includes(t));
+    const withoutAccount = rows.filter((t) => t.state === 'Running' && !candidates.includes(t));
     if (!candidates.length) return;
     const scans = [];
     const failed = [];
     for (const [i, t] of candidates.entries()) {
       if (touched) return;
-      inside.replaceChildren(h('p', { class: 'hint' }, `Looking for DocXtractor and ELO on ${t.name} (${i + 1} of ${candidates.length})...`));
+      inside.replaceChildren(waiting(h, `Looking for DocXtractor and ELO on ${t.name} (${i + 1} of ${candidates.length})`));
       try {
         const data = await api('/api/target/probe', { type: t.type, name: t.name, ...(t.type === 'vm' && !t.credentialsKept ? { useSuggested: true } : {}) });
         scans.push({ key: keyOf(t), machine: t, probe: data, installs: list(data.installs).length, textreader: Boolean(data.elo?.textreader), ixRepositories: list(data.elo?.ixRepositories).length });
@@ -131,7 +132,7 @@ export function connectionCards({ h, api, card, field, table, busy, onSelected }
     if (touched) return;
     const pick = pickAutomatic(scans);
     const notes = [];
-    if (waiting.length) notes.push(`Not looked into, no account known: ${waiting.map((t) => t.name).join(', ')}. Choose one and enter its user to include it.`);
+    if (withoutAccount.length) notes.push(`Not looked into, no account known: ${withoutAccount.map((t) => t.name).join(', ')}. Choose one and enter its user to include it.`);
     notes.push(...failed.map((f) => `Could not look into ${f}`));
     const chosen = scans.find((s) => s.key === pick.dx);
     const eloScan = scans.find((s) => s.key === pick.elo);
