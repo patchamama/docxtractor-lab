@@ -183,3 +183,39 @@ test('direct conversion with the ABBYY engine installed on the machine validates
     assert.doesNotMatch(JSON.stringify(sent.args), /LocalLicense\b.*[A-Za-z0-9]{20}/, 'no licence data is sent from here');
   });
 });
+
+test('the FineReader page chooses an engine (a machine with ELO, or the local copy) and returns Markdown written from the ABBYY XML', async () => {
+  const xml = '<document><page><block blockType="Text"><text><par><line l="1" t="10" r="9" b="60"><formatting>Titel</formatting></line></par><par><line l="1" t="100" r="9" b="120"><formatting>Zeile</formatting></line></par><par><line l="1" t="150" r="9" b="170"><formatting>Zeile zwei</formatting></line></par></text></block></page></document>';
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'vendor-empty-'));
+  const localCalls = [];
+  const localConvert = async (args) => { localCalls.push(args); return { files: [{ format: 'xml', size: xml.length, base64: Buffer.from(xml).toString('base64') }], log: ['EXPORT xml ok'], seconds: 1 }; };
+  await lab(async ({ call, calls }) => {
+    const status = JSON.parse((await call('/api/finereader/status')).text);
+    assert.equal(status.localCopy.available, false);
+    assert.equal(status.machine, null);
+
+    assert.equal((await call('/api/finereader/machine', { type: 'nonsense' })).status, 400);
+    assert.equal((await call('/api/finereader/machine', { type: 'vm', name: 'Contelo 25' })).status, 200);
+    assert.deepEqual(calls.at(-1).args.check, true);
+    assert.equal(calls.at(-1).action, 'abbyy-convert');
+    assert.deepEqual(JSON.parse((await call('/api/finereader/status')).text).machine, { type: 'vm', name: 'Contelo 25' });
+
+    // On the chosen machine: Markdown is asked from the engine as XML.
+    const pdf = Buffer.from('%PDF-1.4').toString('base64');
+    assert.equal((await call('/api/ocr/direct', { name: 'a.pdf', base64: pdf, language: 'German', formats: ['md'] })).status, 200);
+    assert.deepEqual(calls.at(-1).args.formats, ['xml']);
+    assert.deepEqual(calls.at(-1).target, { type: 'vm', name: 'Contelo 25' });
+
+    // With the local copy: no machine is involved, and the answer holds the Markdown.
+    const before = calls.length;
+    const local = await call('/api/ocr/direct', { engine: 'copy', name: 'a.pdf', base64: pdf, language: 'German', formats: ['md', 'docx'] });
+    assert.equal(local.status, 200);
+    assert.equal(calls.length, before);
+    assert.deepEqual(localCalls.at(-1).formats, ['xml', 'docx']);
+    assert.match(localCalls.at(-1).source, /InitializeEngine/);
+    const answer = JSON.parse(local.text);
+    assert.deepEqual(answer.files.map((f) => f.format), ['md']);
+    assert.match(Buffer.from(answer.files[0].base64, 'base64').toString('utf8'), /^# Titel$/m);
+  }, { vendorDir: empty, localConvert });
+  fs.rmSync(empty, { recursive: true, force: true });
+});

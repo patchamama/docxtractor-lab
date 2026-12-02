@@ -7,10 +7,13 @@ $a = $ArgsJson | ConvertFrom-Json
 $name = [string]$a.name
 $language = [string]$a.language
 $formats = @($a.formats | ForEach-Object { [string]$_ })
-if ($language -notin 'German', 'English', 'French', 'Spanish', 'Italian') { throw 'Unknown language' }
-foreach ($f in $formats) { if ($f -notin 'docx', 'html', 'rtf', 'xlsx', 'odt', 'txt') { throw "Unknown format $f" } }
 $extension = [IO.Path]::GetExtension($name).ToLowerInvariant()
-if ($extension -notin '.pdf', '.tif', '.tiff', '.png', '.jpg', '.jpeg', '.bmp') { throw "Unsupported file type $extension" }
+# "check" only looks for the engine: it is how a machine is chosen before anything is converted.
+if (-not $a.check) {
+    if ($language -notin 'German', 'English', 'French', 'Spanish', 'Italian') { throw 'Unknown language' }
+    foreach ($f in $formats) { if ($f -notin 'docx', 'html', 'rtf', 'xlsx', 'odt', 'txt', 'xml') { throw "Unknown format $f" } }
+    if ($extension -notin '.pdf', '.tif', '.tiff', '.png', '.jpg', '.jpeg', '.bmp') { throw "Unsupported file type $extension" }
+}
 
 # Where ELO is installed: the Textreader's OCR worker folder holds the engine's Java library and ELO's licence class.
 $eloRoot = @('C:\ELO', 'D:\ELO', 'E:\ELO') | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'servers') } | Select-Object -First 1
@@ -22,6 +25,10 @@ $dllDir = Join-Path $eloRoot 'prog\ocr12\FineReader Engine\Bin64'
 $java = Join-Path $eloRoot 'java\bin\java.exe'
 if (-not (Test-Path -LiteralPath $dllDir)) { throw 'The FineReader Engine folder was not found' }
 if (-not (Test-Path -LiteralPath $java)) { throw 'The Java of the ELO installation was not found' }
+if ($a.check) {
+    @{ ok = $true; computer = $env:COMPUTERNAME; eloRoot = [string]$eloRoot; worker = $workerDir.Parent.Parent.Name } | ConvertTo-Json -Compress
+    return
+}
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ('lab-abbyy-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $work | Out-Null

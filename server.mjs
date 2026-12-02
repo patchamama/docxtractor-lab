@@ -21,6 +21,8 @@ import { llmSettingsFromEnv } from './lib/config.mjs';
 import { createElo, sendViaIxImporter, readObject, findByMask, ocrLanguages, textreaderExtract } from './lib/elo.mjs';
 import { ocrPositions } from './lib/ocr-positions.mjs';
 import { exportPages } from './lib/ocr-export.mjs';
+import { DIRECT_FORMATS, DIRECT_INPUT, DIRECT_LANGUAGES, engineFormats, finishFiles } from './lib/abbyy-direct.mjs';
+import { convertWithLocalCopy, findLocalEngine } from './lib/abbyy-local.mjs';
 import { invoiceImageLines } from './lib/invoice-image.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
@@ -37,6 +39,8 @@ const STATIC = {
   '/logview.js': ['public/logview.js', 'text/javascript'],
   '/filemodal.js': ['public/filemodal.js', 'text/javascript'],
   '/ocrview.js': ['public/ocrview.js', 'text/javascript'],
+  '/finereader.html': ['public/finereader.html', 'text/html'],
+  '/finereader.js': ['public/finereader.js', 'text/javascript'],
   '/previewmodal.js': ['public/previewmodal.js', 'text/javascript'],
   '/textreader-curl.js': ['public/textreader-curl.js', 'text/javascript'],
   '/pdfimage.js': ['public/pdfimage.js', 'text/javascript'],
@@ -82,7 +86,7 @@ export function assertLocalRequest(headers, port) {
   if (headers['sec-fetch-site'] && !['same-origin', 'none'].includes(headers['sec-fetch-site'])) throw new HttpError(403, 'Cross-site request refused');
 }
 
-export function createApp({ config = readConfig(), bridge = createBridge(config), elo: initialElo = createElo(config), hintsFile = join(ROOT, 'runtime', 'connection-hints.json'), eloFactory = createElo, fetchImpl = fetch, learnBackupDir = join(ROOT, 'runtime', 'learn-backups'), tourDir = join(ROOT, 'runtime', 'tours'), startTour } = {}) {
+export function createApp({ config = readConfig(), bridge = createBridge(config), elo: initialElo = createElo(config), hintsFile = join(ROOT, 'runtime', 'connection-hints.json'), eloFactory = createElo, fetchImpl = fetch, vendorDir = join(ROOT, 'vendor-abbyy'), localConvert = convertWithLocalCopy, learnBackupDir = join(ROOT, 'runtime', 'learn-backups'), tourDir = join(ROOT, 'runtime', 'tours'), startTour } = {}) {
   let tourRunning = false;
   // The tour runs in its own process: it drives a browser for minutes and must not block this server.
   const launchTour = (onExit) => {
@@ -147,6 +151,8 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     const keep = [llm, envLlm].find((s) => s.provider === provider && s.baseUrl === baseUrl && s.apiKey);
     return { provider, model: String(body.model ?? ''), baseUrl, apiKey: body.apiKey || keep?.apiKey || '' };
   }
+  // The machine the FineReader page converts on (a machine with ELO); null until one is chosen there.
+  let abbyyMachine = null;
   let target = config.vmName ? { type: 'vm', name: config.vmName } : { type: 'local' };
   let dxRoot = config.dxRoot;
   const dx = (action, args = {}) => (target.type === 'simulator' ? simulator.bridge.run(action, args) : bridge.run(action, { ...args, dxRoot }, target, undefined, credentials.get(machineKey(target.type, target.name))));
@@ -478,18 +484,32 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     'GET /api/ocr/samples': async () => ({ samples: sampleInvoices().map((inv) => ({ id: inv.id, title: inv.title, number: inv.number, lines: invoiceImageLines(inv) })) }),
     // Word, HTML or Markdown rebuilt from the words and positions the OCR found.
     'POST /api/ocr/export': async (body) => exportPages(body),
-    // Direct conversion with the ABBYY FineReader Engine that ELO installed on the selected machine. The engine and its
-    // licence are never copied here: a small Java program is sent to the machine and starts the engine in place.
+    // Direct conversion with the ABBYY FineReader Engine. The engine and its licence are never in the repository: they are
+    // used where ELO installed them (a machine chosen in the Connection tab or on the FineReader page), or from a local
+    // copy kept in the git-ignored folder vendor-abbyy. A small Java program does the work.
+    'GET /api/finereader/status': async () => ({ localCopy: findLocalEngine(vendorDir), machine: abbyyMachine }),
+    'POST /api/finereader/machine': async (body) => {
+      const machine = machineOf(body);
+      const credential = credentialFor({ ...body, ...machine });
+      const found = await bridge.run('abbyy-convert', { check: true }, machine, 120_000, credential);
+      if (credential) credentials.set(machineKey(machine.type, machine.name), credential);
+      abbyyMachine = machine;
+      return { machine, ...found };
+    },
     'POST /api/ocr/direct': async (body) => {
       const name = String(body.name ?? '');
-      if (!/\.(pdf|tiff?|png|jpe?g|bmp)$/i.test(name)) throw new HttpError(400, 'Choose a PDF, TIFF, PNG, JPEG or BMP file');
+      if (!DIRECT_INPUT.test(name)) throw new HttpError(400, 'Choose a PDF, TIFF, PNG, JPEG or BMP file');
       if (!body.base64) throw new HttpError(400, 'The file is empty');
-      if (!['German', 'English', 'French', 'Spanish', 'Italian'].includes(body.language)) throw new HttpError(400, 'Unknown language');
-      const formats = [...new Set(Array.isArray(body.formats) ? body.formats : [])];
-      if (!formats.length || formats.some((f) => !['docx', 'html', 'rtf', 'xlsx', 'odt', 'txt'].includes(f))) throw new HttpError(400, 'Choose one or more of docx, html, rtf, xlsx, odt, txt');
-      if (target.type === 'simulator') throw new HttpError(400, 'The simulator has no ABBYY engine: choose the machine with ELO');
+      if (!DIRECT_LANGUAGES.includes(body.language)) throw new HttpError(400, 'Unknown language');
+      const requested = [...new Set(Array.isArray(body.formats) ? body.formats : [])];
+      if (!requested.length || requested.some((f) => !DIRECT_FORMATS.includes(f))) throw new HttpError(400, `Choose one or more of ${DIRECT_FORMATS.join(', ')}`);
       const source = await readFile(join(ROOT, 'scripts', 'abbyy', 'Convert.java'), 'utf8');
-      return dx('abbyy-convert', { name, base64: body.base64, language: body.language, formats, source });
+      const job = { name, base64: body.base64, language: body.language, formats: engineFormats(requested), source };
+      if (body.engine === 'copy') return finishFiles(await localConvert({ ...job, vendorDir }), requested);
+      const machine = abbyyMachine ?? (target.type === 'simulator' ? null : target);
+      if (!machine) throw new HttpError(400, 'The simulator has no ABBYY engine: choose the machine with ELO');
+      const result = await bridge.run('abbyy-convert', job, machine, 600_000, credentials.get(machineKey(machine.type, machine.name)));
+      return finishFiles(result, requested);
     },
     'GET /api/ocr/languages': async () => ocrLanguages(elo),
     'GET /api/elo/integration': async () => discoverIntegration(elo),

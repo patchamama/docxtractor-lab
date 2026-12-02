@@ -36,3 +36,25 @@ test('an install that never finished is repeated', (t) => {
   markInstalled(dir);
   assert.equal(needsInstall(dir), false);
 });
+
+import { pageUrl } from '../scripts/launch.mjs';
+
+test('the page to open is a path of the lab, nothing else', () => {
+  assert.equal(pageUrl('http://127.0.0.1:5200', 'finereader.html'), 'http://127.0.0.1:5200/finereader.html');
+  assert.equal(pageUrl('http://127.0.0.1:5200', undefined), 'http://127.0.0.1:5200');
+  assert.equal(pageUrl('http://127.0.0.1:5200', ''), 'http://127.0.0.1:5200');
+  // Anything that could leave the lab or add a query is ignored.
+  for (const bad of ['//evil.example/x', 'https://evil.example', '/finereader.html', 'C:/Program Files/Git/finereader.html', 'a b', '/x?y=1', '/..\\x', '/../x']) {
+    assert.equal(pageUrl('http://127.0.0.1:5200', bad), 'http://127.0.0.1:5200', bad);
+  }
+});
+
+test('start_finereader.bat and start_finereader.sh start the lab on the FineReader page', () => {
+  const bat = fs.readFileSync(new URL('../start_finereader.bat', import.meta.url), 'utf8');
+  const sh = fs.readFileSync(new URL('../start_finereader.sh', import.meta.url), 'utf8');
+  assert.match(bat, /LAB_PAGE=finereader\.html/);
+  assert.match(bat, /start\.bat/);
+  assert.match(sh, /LAB_PAGE=finereader\.html/);
+  assert.match(sh, /start\.sh/);
+  assert.match(sh, /^#!\/usr\/bin\/env sh/);
+});

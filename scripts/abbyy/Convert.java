@@ -8,7 +8,7 @@ import java.nio.file.*;
 // to the engine, never printed, copied elsewhere or stored in this repository.
 //
 //   java -cp "<...>\ELO-Textreader-1\prog\ocr-worker\*" Convert.java <input> <output dir> <FineReader Bin64 dir> <language> <formats>
-//   formats: a comma separated list of docx, html, rtf, xlsx, odt, txt
+//   formats: a comma separated list of docx, html, rtf, xlsx, odt, txt, xml (xml has the position of every character)
 public class Convert {
   public static void main(String[] args) throws Exception {
     Path in = Paths.get(args[0]);
@@ -76,6 +76,7 @@ public class Convert {
       case "xlsx": return FileExportFormatEnum.FEF_XLSX;
       case "odt": return FileExportFormatEnum.FEF_ODT;
       case "txt": return FileExportFormatEnum.FEF_TextUnicodeDefaults;
+      case "xml": return FileExportFormatEnum.FEF_XML;
       default: throw new IllegalArgumentException("unknown format " + name);
     }
   }

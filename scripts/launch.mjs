@@ -27,6 +27,14 @@ export function needsInstall(dir) {
   });
 }
 
+// LAB_PAGE chooses the page to open (start_finereader opens finereader.html). It is written without the leading
+// slash because Git Bash on Windows rewrites a value like /x into a Windows path. Only a plain path of the lab is
+// accepted: nothing that could lead to another site, a query or a folder above the lab.
+export function pageUrl(base, page) {
+  const safe = typeof page === 'string' && /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(page) && !page.split('/').includes('..');
+  return safe ? `${base}/${page}` : base;
+}
+
 export function browserCommand(platform, url) {
   if (platform === 'win32') return ['cmd', ['/c', 'start', '', url]];
   return [platform === 'darwin' ? 'open' : 'xdg-open', [url]];
@@ -58,6 +66,7 @@ async function labIsUp(url) {
 }
 
 function openBrowser(url) {
+  console.log(`Opening ${url}`);
   if (process.env.LAB_NO_BROWSER) return;
   const [command, args] = browserCommand(process.platform, url);
   const child = spawn(command, args, { stdio: 'ignore', detached: true });
@@ -74,7 +83,7 @@ async function main() {
 
   if (await labIsUp(url)) {
     console.log(`DocXtractor Lab is already running: ${url}`);
-    openBrowser(url);
+    openBrowser(pageUrl(url, process.env.LAB_PAGE));
     return;
   }
   if (needsInstall(root)) {
@@ -90,7 +99,7 @@ async function main() {
 
   for (let attempt = 0; attempt < 60 && !exited; attempt += 1) {
     if (await labIsUp(url)) {
-      openBrowser(url);
+      openBrowser(pageUrl(url, process.env.LAB_PAGE));
       console.log('Press Ctrl+C to stop the server.');
       return;
     }

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 // The PowerShell actions run on another machine, so a syntax error only shows up there, as a broken tab.
-const folders = ['../ps/', '../ps/actions/'].map((p) => fileURLToPath(new URL(p, import.meta.url)));
+const folders = ['../ps/', '../ps/actions/', '../scripts/abbyy/'].map((p) => fileURLToPath(new URL(p, import.meta.url)));
 const files = folders.flatMap((folder) => fs.readdirSync(folder).filter((n) => n.endsWith('.ps1')).map((n) => folder + n));
 const hasPowerShell = process.platform === 'win32' && spawnSync('powershell.exe', ['-NoProfile', '-Command', '1'], { encoding: 'utf8' }).status === 0;
 
