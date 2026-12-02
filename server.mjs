@@ -439,6 +439,14 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
       assertSameHost(body);
       return dx('restart');
     },
+    // The Textreader, or the Indexserver that feeds it: a stuck full text sender is fixed by restarting either.
+    'POST /api/elo/restart': async (body) => {
+      if (body.confirm !== 'RESTART') throw new HttpError(400, 'Confirm the restart');
+      if (!['textreader', 'indexserver'].includes(body.role)) throw new HttpError(400, 'Choose the Textreader or the Indexserver');
+      if (target.type === 'simulator') throw new HttpError(400, 'The simulator has no ELO services');
+      assertSameHost(body);
+      return dx('restart-elo', { role: body.role });
+    },
     'POST /api/db': async (body) => dx('db', {
       ...dbLogin(body), database: body.database ?? '', table: body.table ?? '', limit: Number(body.limit) || 50,
     }),

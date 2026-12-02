@@ -147,3 +147,18 @@ test('a stack file with the same name may not be asked for twice at once', async
   assert.equal(peak, 1);
   await task();
 });
+
+test('the Textreader and the Indexserver can be restarted only with confirmation, for known roles and the checked host', async () => {
+  await lab(async ({ call, calls }) => {
+    const host = `local:local:${win('C:', 'Doc')}`;
+    const ask = (body) => call('/api/elo/restart', body);
+    assert.equal((await ask({ role: 'textreader', hostId: host })).status, 400);
+    assert.equal((await ask({ role: 'database', confirm: 'RESTART', hostId: host })).status, 400);
+    assert.equal((await ask({ role: 'textreader', confirm: 'RESTART', hostId: 'vm:other:x' })).status, 409);
+    assert.equal(calls.filter((c) => c.action === 'restart-elo').length, 0);
+    assert.equal((await ask({ role: 'textreader', confirm: 'RESTART', hostId: host })).status, 200);
+    assert.deepEqual(calls.at(-1).args.role, 'textreader');
+    assert.equal((await ask({ role: 'indexserver', confirm: 'RESTART', hostId: host })).status, 200);
+    assert.equal(calls.at(-1).args.role, 'indexserver');
+  });
+});

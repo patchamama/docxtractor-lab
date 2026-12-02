@@ -332,9 +332,31 @@ async function ocrTab(view) {
       }, 'Archiving and waiting for the Textreader...');
     }
   };
+  // Restart: bound to the machine shown now, so that a later change of machine cannot restart another one.
+  const restartBox = h('div');
+  const [seen, shown] = await Promise.all([api('/api/learn/options'), api('/api/config')]);
+  const machine = shown.target.type === 'local' ? 'this computer' : shown.target.name ?? shown.target.type;
+  const restart = async (role) => {
+    const what = role === 'textreader' ? 'the ELO Textreader' : 'the ELO Indexserver';
+    const effect = role === 'textreader'
+      ? 'Documents being converted right now are retried.'
+      : 'ELO is not available for about three minutes: every user and DocXtractor lose the connection meanwhile.';
+    if (!window.confirm(`Restart ${what} on ${machine}?\n${effect}`)) return;
+    await busy(restartBox, async () => {
+      const result = await api('/api/elo/restart', { role, confirm: 'RESTART', hostId: seen.hostId });
+      restartBox.replaceChildren(h('p', { class: result.ready ? 'ok' : 'warn' },
+        `${list(result.restarted).join(', ')} restarted in ${result.seconds} s.${result.ready ? ' It is ready: try the extraction again.' : ' It did not answer yet: wait a minute and try again.'}`));
+    }, `Restarting ${what}; this can take a few minutes`);
+  };
   view.append(card('ELO Textreader',
     h('p', { class: 'hint' }, 'The file is archived in "DocXtractor Lab/Textreader"; the app then downloads the full text ELO Textreader produced. The Textreader returns plain text, not invoice fields.'),
-    h('div', { class: 'row' }, files, h('button', { class: 'primary', onclick: () => run() }, 'Extract text'))), output);
+    h('div', { class: 'row' }, files, h('button', { class: 'primary', onclick: () => run() }, 'Extract text'))), output,
+  card('Restart',
+    h('p', { class: 'hint' }, `The Textreader gets its documents from the Indexserver. If every file ends with "no full text", restart them on ${machine}. On the test VM, restarting the Indexserver was what unblocked a queue that had been stuck since the day before.`),
+    h('div', { class: 'row' },
+      h('button', { onclick: () => restart('textreader') }, 'Restart the Textreader'),
+      h('button', { onclick: () => restart('indexserver') }, 'Restart the Indexserver')),
+    restartBox));
 }
 
 // ---------------------------------------------------------------- Test invoices
