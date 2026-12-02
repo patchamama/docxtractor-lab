@@ -478,6 +478,19 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     'GET /api/ocr/samples': async () => ({ samples: sampleInvoices().map((inv) => ({ id: inv.id, title: inv.title, number: inv.number, lines: invoiceImageLines(inv) })) }),
     // Word, HTML or Markdown rebuilt from the words and positions the OCR found.
     'POST /api/ocr/export': async (body) => exportPages(body),
+    // Direct conversion with the ABBYY FineReader Engine that ELO installed on the selected machine. The engine and its
+    // licence are never copied here: a small Java program is sent to the machine and starts the engine in place.
+    'POST /api/ocr/direct': async (body) => {
+      const name = String(body.name ?? '');
+      if (!/\.(pdf|tiff?|png|jpe?g|bmp)$/i.test(name)) throw new HttpError(400, 'Choose a PDF, TIFF, PNG, JPEG or BMP file');
+      if (!body.base64) throw new HttpError(400, 'The file is empty');
+      if (!['German', 'English', 'French', 'Spanish', 'Italian'].includes(body.language)) throw new HttpError(400, 'Unknown language');
+      const formats = [...new Set(Array.isArray(body.formats) ? body.formats : [])];
+      if (!formats.length || formats.some((f) => !['docx', 'html', 'rtf', 'xlsx', 'odt', 'txt'].includes(f))) throw new HttpError(400, 'Choose one or more of docx, html, rtf, xlsx, odt, txt');
+      if (target.type === 'simulator') throw new HttpError(400, 'The simulator has no ABBYY engine: choose the machine with ELO');
+      const source = await readFile(join(ROOT, 'scripts', 'abbyy', 'Convert.java'), 'utf8');
+      return dx('abbyy-convert', { name, base64: body.base64, language: body.language, formats, source });
+    },
     'GET /api/ocr/languages': async () => ocrLanguages(elo),
     'GET /api/elo/integration': async () => discoverIntegration(elo),
     'GET /api/sim': async () => ({ ...publicLlm(), providers: PROVIDERS, documentTypes: Object.keys(SCHEMAS), running: Boolean(simulator), eloUrl: simulator?.url ?? '', active: target.type === 'simulator' }),

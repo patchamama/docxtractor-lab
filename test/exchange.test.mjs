@@ -162,3 +162,24 @@ test('the Textreader and the Indexserver can be restarted only with confirmation
     assert.equal(calls.at(-1).args.role, 'indexserver');
   });
 });
+
+test('direct conversion with the ABBYY engine installed on the machine validates its input and hands the Java program to the machine', async () => {
+  await lab(async ({ call, calls }) => {
+    const ask = (body) => call('/api/ocr/direct', body);
+    const pdf = Buffer.from('%PDF-1.4').toString('base64');
+    assert.equal((await ask({ name: 'a.docx', base64: pdf, language: 'German', formats: ['docx'] })).status, 400);
+    assert.equal((await ask({ name: 'a.pdf', base64: '', language: 'German', formats: ['docx'] })).status, 400);
+    assert.equal((await ask({ name: 'a.pdf', base64: pdf, language: 'Klingon', formats: ['docx'] })).status, 400);
+    assert.equal((await ask({ name: 'a.pdf', base64: pdf, language: 'German', formats: ['exe'] })).status, 400);
+    assert.equal((await ask({ name: 'a.pdf', base64: pdf, language: 'German', formats: [] })).status, 400);
+    assert.equal(calls.filter((c) => c.action === 'abbyy-convert').length, 0);
+    assert.equal((await ask({ name: 'scan.PDF', base64: pdf, language: 'German', formats: ['docx', 'txt'] })).status, 200);
+    const sent = calls.at(-1);
+    assert.equal(sent.action, 'abbyy-convert');
+    assert.equal(sent.args.name, 'scan.PDF');
+    assert.deepEqual(sent.args.formats, ['docx', 'txt']);
+    assert.equal(sent.args.language, 'German');
+    assert.match(sent.args.source, /InitializeEngine/);
+    assert.doesNotMatch(JSON.stringify(sent.args), /LocalLicense\b.*[A-Za-z0-9]{20}/, 'no licence data is sent from here');
+  });
+});

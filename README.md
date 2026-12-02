@@ -651,6 +651,8 @@ curl -s -u "$AUTH" "$IX/rest/$U" -o positions.xml   # UTF-16 XML; the stream can
 
 Every command was run against ELO; the Textreader tab shows the same block.
 
+**Direct conversion with ABBYY FineReader (Word, HTML, RTF, Excel, ODT, text).** The Textreader tab has a card *Direct conversion with ABBYY FineReader*: choose a PDF or an image, the language and the formats, and the lab starts the **ABBYY FineReader Engine that ELO installed for its Textreader, on the machine chosen in the Connection tab**. A small Java program (`scripts/abbyy/Convert.java`), sent by the action `ps/actions/abbyy-convert.ps1`, starts the engine in place with ELO's own licence class, converts, returns the files and removes its temporary folders. **The engine and the licence are not part of this repository** (they are third-party software and an ELO OEM licence, and the repository is published): they are read where ELO put them (`C:\ELO\...`). It needs a machine with ELO and its Textreader installed (not the simulator). **Tested** on the test VM: a one-page invoice gave DOCX, HTML, RTF and TXT in about 60 s (40 s of them loading the engine), and a 12-line invoice a DOCX with one table of 18 rows. This is the real ABBYY result, more faithful than the lab's own reconstruction (*Convert to Word, HTML and Markdown*), which works on any machine and needs no licence.
+
 ### ELO for DATEV
 
 **How is DocXtractor connected to ELO for DATEV?** Through the **IX Importer**: the subsystem `Invoice4Datev` searches the Indexserver for the form `Beleg` with `DX_STATUS = Start` (**tested**).
