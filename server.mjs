@@ -36,6 +36,8 @@ const STATIC = {
   '/logview.js': ['public/logview.js', 'text/javascript'],
   '/filemodal.js': ['public/filemodal.js', 'text/javascript'],
   '/ocrview.js': ['public/ocrview.js', 'text/javascript'],
+  '/previewmodal.js': ['public/previewmodal.js', 'text/javascript'],
+  '/textreader-curl.js': ['public/textreader-curl.js', 'text/javascript'],
   '/pdfimage.js': ['public/pdfimage.js', 'text/javascript'],
   '/connection-pick.js': ['public/connection-pick.js', 'text/javascript'],
   '/learning-diff.js': ['public/learning-diff.js', 'text/javascript'],

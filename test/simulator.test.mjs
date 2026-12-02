@@ -142,3 +142,33 @@ test('the unchanged lab ELO client works against the Indexserver simulator', asy
     server.close();
   }
 });
+
+test('the Textreader returns the preview PDF of a non-PDF document, and says when the source is itself a PDF or the preview is not ready', async () => {
+  const run = async (options, file, extract = {}) => {
+    const server = createIxSimulator({ delayMs: 1, ...options });
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    try {
+      const elo = createElo({ eloUrl: `http://127.0.0.1:${server.address().port}/ix-sim`, eloUser: 'x', eloPassword: 'y' });
+      return await textreaderExtract(elo, { ...file, intervalMs: 5, ...extract });
+    } finally { server.close(); }
+  };
+  const note = { name: 'note.html', base64: Buffer.from('Hello preview').toString('base64') };
+  const ready = await run({}, note);
+  assert.equal(ready.previewState, 'ready');
+  assert.equal(Buffer.from(ready.preview.base64, 'base64').subarray(0, 4).toString(), '%PDF');
+  assert.equal(ready.preview.ext, 'pdf');
+  assert.equal(ready.text, 'Hello preview');
+
+  const pdf = await run({}, { name: 'a.pdf', base64: packageAs(samples[0], 'pdf').base64 });
+  assert.equal(pdf.previewState, 'source');
+  assert.equal(pdf.preview, null);
+
+  const plain = await run({}, { name: 'note.txt', base64: Buffer.from('Hello text').toString('base64') });
+  assert.equal(plain.previewState, 'source');
+  assert.equal(plain.preview, null);
+
+  const late = await run({ previews: false }, note, { previewTimeoutMs: 30 });
+  assert.equal(late.previewState, 'not-ready');
+  assert.equal(late.preview, null);
+  assert.equal(late.text, 'Hello preview');
+});

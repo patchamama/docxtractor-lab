@@ -623,6 +623,34 @@ Tested on the test VM: a PDF gave its text in 38-70 s, and a PNG gave 297 charac
 
 **How is a file sent to the Textreader, and how does the answer come back? Can it return Word, enriched PDF or HTML?** Through the **Indexserver REST API** (`POST {IX}/rest/IXServicePortIF/<operation>`, Basic authentication); the lab never calls the Textreader itself. *Way A, archiving* (button *Extract text*): `createDoc` and `checkinDocBegin` return an upload URL, the file bytes are posted there, `checkinDocEnd` archives it, and the Indexserver queues the conversion jobs for the Textreader (asynchronous: nothing comes back at once). The lab then asks `checkoutDoc` every 4 s until `docs[0].fulltextContent` has a URL and downloads the text from it; for images `docs[0].preview` also holds a PDF with a text layer (a PDF source gets no preview). *Way B, direct* (card *OCR with character positions*): `processOcr` is synchronous and answers with a one-time stream URL under `/rest/getstream` (format 7: character positions as XML; format 4: searchable PDF). **Word, enriched Word and HTML are not returned**: in its logs the Textreader produced only `text/plain`, `application/pdf` and `application/ocr-charpos` (from PDF, PNG, HTML and XML sources). Its configuration lists its own HTTP port (`localhost:8100`), but that port is internal to ELO: it is not part of the documented API and the lab does not use it (**not tested**). HTML or Word would have to be built from the word boxes. The same explanation is in the Textreader tab.
 
+**Can I send Word or text files, and is the preview returned? What does a request with curl look like?** Yes: the Textreader tab accepts PDF, images, Word (`.docx`), Excel (`.xlsx`), `.txt`, `.xml` and `.html`. When the Textreader has made the **preview PDF** that ELO clients show, the tab has a *Show the preview* button that opens it in a window. **Tested on the test VM**: a Word file gets a preview PDF (35 KB) a few seconds after the text; a PDF and a plain `.txt` get **none** (ELO shows them as they are). The commands below were all run against the test VM (they need `jq`):
+
+```bash
+HOST=http://<server>:9090        # where you reach the Indexserver
+IX=$HOST/ix-Contelo               # its web application
+AUTH="user:password"              # an ELO user
+
+# 1) Ask for the results of an archived document (objId = its ELO object id)
+curl -s -u "$AUTH" -H "Content-Type: application/json" -X POST "$IX/rest/IXServicePortIF/checkoutDoc" -d '{"objId":"358786","editInfoZ":{"bset":"-1","sordZ":{"bset":"72057594037927935"}},"lockZ":{"bset":"0"}}' -o doc.json
+# result.document.docs[0].fulltextContent.url = the text; result.document.docs[0].preview.url = the preview PDF.
+# Both are missing until the Textreader has finished: repeat the call every few seconds.
+
+# 2) Download them. ELO answers with its internal host name (https://SRV01:9093/...): keep path and query only.
+FT=$(jq -r '.result.document.docs[0].fulltextContent.url' doc.json | sed -E 's#^https?://[^/]+##')
+PV=$(jq -r '.result.document.docs[0].preview.url' doc.json | sed -E 's#^https?://[^/]+##')
+curl -s -u "$AUTH" "$HOST$FT" -o text.txt
+curl -s -u "$AUTH" "$HOST$PV" -o preview.pdf
+
+# 3) Direct OCR of an image, with the position of every character (output format 7; 4 returns a searchable PDF)
+B64=$(base64 -w0 scan.png)
+printf '{"ocrInfo":{"recognizeFile":{"imageData":{"data":"%s","contentType":".png"},"pageNo":0,"outputFormat":7,"recognizeLangs":["German"]}}}' "$B64" > request.json
+curl -s -u "$AUTH" -H "Content-Type: application/json" -X POST "$IX/rest/IXServicePortIF/processOcr" -d @request.json -o ocr.json
+U=$(jq -r '.result.recognizeFile.textData.stream.url' ocr.json)
+curl -s -u "$AUTH" "$IX/rest/$U" -o positions.xml   # UTF-16 XML; the stream can be read only once
+```
+
+Every command was run against ELO; the Textreader tab shows the same block.
+
 ### ELO for DATEV
 
 **How is DocXtractor connected to ELO for DATEV?** Through the **IX Importer**: the subsystem `Invoice4Datev` searches the Indexserver for the form `Beleg` with `DX_STATUS = Start` (**tested**).

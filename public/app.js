@@ -9,6 +9,8 @@ import { colorLog } from './logview.js';
 import { openFileModal } from './filemodal.js';
 import { ocrOverlay } from './ocrview.js';
 import { pdfPageToPng } from './pdfimage.js';
+import { openPreviewModal } from './previewmodal.js';
+import { CURL_EXAMPLE } from './textreader-curl.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
 function h(tag, props = {}, ...children) {
@@ -317,8 +319,25 @@ async function eloTab(view) {
 }
 
 // ---------------------------------------------------------------- Textreader
+// The preview the Textreader makes is what ELO clients show for a document: a PDF.
+function previewView(upload, result) {
+  if (result.previewState === 'ready') {
+    const name = `${upload.name.replace(/.[^.]+$/, '')}.preview.pdf`;
+    return h('p', {}, h('button', { class: 'primary', onclick: () => openPreviewModal({ h, name, base64: result.preview.base64, note: 'The preview PDF the Textreader made for this document: what ELO clients show.' }) }, 'Show the preview'),
+      h('span', { class: 'hint' }, ` ${result.preview.size} bytes, ${result.preview.contentType}`));
+  }
+  if (result.previewState === 'source' && !/.pdf$/i.test(upload.name)) {
+    return h('p', { class: 'hint' }, 'A plain text file gets no preview: ELO shows the text itself.');
+  }
+  if (result.previewState === 'source') {
+    return h('p', {}, h('button', { onclick: () => openPreviewModal({ h, name: upload.name, base64: upload.base64, note: 'A PDF gets no separate preview: ELO clients show the PDF itself.' }) }, 'Show the PDF'),
+      h('span', { class: 'hint' }, ' A PDF gets no separate preview: ELO shows the PDF itself.'));
+  }
+  return h('p', { class: 'warn' }, 'The Textreader had not made the preview yet when the wait ended; ELO adds it later.');
+}
+
 async function ocrTab(view) {
-  const files = h('input', { type: 'file', multiple: true, accept: '.pdf,.tif,.tiff,.jpg,.jpeg,.png,.xml' });
+  const files = h('input', { type: 'file', multiple: true, accept: '.pdf,.tif,.tiff,.jpg,.jpeg,.png,.docx,.xlsx,.txt,.xml,.html' });
   const output = h('div');
   const run = async () => {
     const uploads = await readFiles(files);
@@ -330,7 +349,7 @@ async function ocrTab(view) {
         const result = await api('/api/ocr', upload);
         remember(`Textreader ${upload.name}`, { 'text.characters': String(result.text.length) });
         box.replaceChildren(flow([['Archive', `object ${result.documentId}`], ['Textreader', `${Math.round(result.waitedMs / 1000)} s`], ['Full text', `${result.text.length} characters`]], 2, { finished: true }),
-          h('button', { onclick: () => download(`${upload.name}.txt`, result.text) }, 'Download text'), h('pre', {}, result.text));
+          h('button', { onclick: () => download(`${upload.name}.txt`, result.text) }, 'Download text'), previewView(upload, result), h('pre', {}, result.text));
       }, 'Archiving and waiting for the Textreader...');
     }
   };
@@ -425,14 +444,17 @@ async function ocrTab(view) {
         h('li', {}, h('code', {}, 'createDoc'), ' + ', h('code', {}, 'checkinDocBegin'), ': a document is created in "DocXtractor Lab/Textreader" and ELO returns an upload URL.'),
         h('li', {}, 'The file bytes are sent to that URL (', h('code', {}, 'POST'), ', ', h('code', {}, 'application/octet-stream'), ') and ', h('code', {}, 'checkinDocEnd'), ' archives it.'),
         h('li', {}, 'The Indexserver queues one job per conversion for the Textreader (visible as ', h('code', {}, '...-FT-...'), ' and ', h('code', {}, '...-PV-...'), ' in its report log). Nothing is returned to the caller: the call is asynchronous.'),
-        h('li', {}, 'The lab asks ', h('code', {}, 'checkoutDoc'), ' every 4 s. When ', h('code', {}, 'docs[0].fulltextContent'), ' has a URL the job is done, and the text is downloaded from that URL (Basic authentication). For images it also holds ', h('code', {}, 'docs[0].preview'), ', a PDF.'),
+        h('li', {}, 'The lab asks ', h('code', {}, 'checkoutDoc'), ' every 4 s. When ', h('code', {}, 'docs[0].fulltextContent'), ' has a URL the job is done, and the text is downloaded from that URL (Basic authentication). For images, Word and similar documents it also holds ', h('code', {}, 'docs[0].preview'), ', the PDF preview ELO clients show (a separate job that can finish later). A PDF and a plain .txt get no preview: ELO shows them as they are.'),
         h('li', {}, 'Typical times on the test VM: 38-70 s for a PDF, 85-100 s for a PNG while the queue is busy.')),
       h('h3', {}, 'B. Direct OCR on image data (the card below)'),
       h('ol', {},
         h('li', {}, h('code', {}, 'processOcr'), ' with the image in ', h('code', {}, 'recognizeFile.imageData'), ' and an ', h('code', {}, 'outputFormat'), ': the call is synchronous.'),
         h('li', {}, 'The answer holds a stream URL (', h('code', {}, '/ix-Contelo/rest/getstream?...'), ') that can be read only once: format 7 gives the character positions as XML, format 4 a searchable PDF.')),
       h('h3', {}, 'What can come back'),
-      h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, "Result"), h('th', {}, "Format"), h('th', {}, "How to get it"), h('th', {}, "Seen in this lab"))), h('tbody', {}, h('tr', {}, h('td', {}, "Full text"), h('td', {}, "text/plain (UTF-8)"), h('td', {}, "A: docs[0].fulltextContent"), h('td', {}, "Yes")), h('tr', {}, h('td', {}, "Searchable PDF (text layer)"), h('td', {}, "application/pdf"), h('td', {}, "A: docs[0].preview (images; a PDF source gets none) / B: output format 4"), h('td', {}, "Yes")), h('tr', {}, h('td', {}, "Character positions"), h('td', {}, "application/ocr-charpos"), h('td', {}, "B: output format 7 (XML, one box per character)"), h('td', {}, "Yes")), h('tr', {}, h('td', {}, "Word, enriched Word, HTML"), h('td', {}, "-"), h('td', {}, "Not offered"), h('td', {}, "No: no log line or API result produced one")))),
+      h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, "Result"), h('th', {}, "Format"), h('th', {}, "How to get it"), h('th', {}, "Seen in this lab"))), h('tbody', {}, h('tr', {}, h('td', {}, "Full text"), h('td', {}, "text/plain (UTF-8)"), h('td', {}, "A: docs[0].fulltextContent"), h('td', {}, "Yes")), h('tr', {}, h('td', {}, "Preview PDF (what ELO clients show)"), h('td', {}, "application/pdf"), h('td', {}, "A: docs[0].preview (images, Word, ...; none for a PDF or .txt source) / B: output format 4 (searchable PDF)"), h('td', {}, "Yes: from a PNG and a Word file")), h('tr', {}, h('td', {}, "Character positions"), h('td', {}, "application/ocr-charpos"), h('td', {}, "B: output format 7 (XML, one box per character)"), h('td', {}, "Yes")), h('tr', {}, h('td', {}, "Word, enriched Word, HTML"), h('td', {}, "-"), h('td', {}, "Not offered"), h('td', {}, "No: no log line or API result produced one")))),
+      h('h3', {}, 'Example with curl'),
+      h('p', { class: 'hint' }, 'Each command was run against the test VM. jq is used to read the JSON.'),
+      h('pre', {}, CURL_EXAMPLE),
       h('p', { class: 'hint' }, 'Sources the Textreader converted in its logs: PDF, PNG, HTML and XML. Its configuration holds its own HTTP port (localhost:8100) and an admin user, but that port is internal to ELO: it is not documented in the Indexserver API and this lab does not use it. To get HTML or Word from a scan, build it from the word boxes (see the card below) or use another tool; the Textreader itself does not return those formats.')),
     ),
 

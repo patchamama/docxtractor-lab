@@ -623,6 +623,34 @@ In der Test-VM getestet: ein PDF lieferte seinen Text in 38-70 s, ein PNG 297 Ze
 
 **Wie wird eine Datei an den Textreader geschickt und wie kommt die Antwort zurück? Kann er Word, angereichertes PDF oder HTML liefern?** Über die **REST-API des Indexservers** (`POST {IX}/rest/IXServicePortIF/<Operation>`, Basic-Authentifizierung); das Lab ruft den Textreader nie selbst auf. *Weg A, Ablegen* (Schaltfläche *Extract text*): `createDoc` und `checkinDocBegin` liefern eine Upload-URL, die Bytes werden dorthin gesendet, `checkinDocEnd` legt das Dokument ab und der Indexserver stellt die Konvertierungsaufträge für den Textreader in die Warteschlange (asynchron: nichts kommt sofort zurück). Danach fragt das Lab alle 4 s `checkoutDoc` ab, bis `docs[0].fulltextContent` eine URL hat, und lädt den Text herunter; bei Bildern enthält `docs[0].preview` zusätzlich ein PDF mit Textebene (eine PDF-Quelle erhält keine Vorschau). *Weg B, direkt* (Karte *OCR with character positions*): `processOcr` ist synchron und antwortet mit einer einmal lesbaren Stream-URL unter `/rest/getstream` (Format 7: Zeichenpositionen als XML; Format 4: durchsuchbares PDF). **Word, angereichertes Word und HTML werden nicht geliefert**: In seinen Logs erzeugte der Textreader nur `text/plain`, `application/pdf` und `application/ocr-charpos` (aus PDF-, PNG-, HTML- und XML-Quellen). Seine Konfiguration nennt einen eigenen HTTP-Port (`localhost:8100`), der aber ELO-intern ist: Er gehört nicht zur dokumentierten API und das Lab nutzt ihn nicht (**nicht getestet**). HTML oder Word müssten aus den Wortrahmen gebaut werden. Dieselbe Erklärung steht im Tab Textreader.
 
+**Kann ich Word- oder Textdateien senden und wird die Vorschau zurückgegeben? Wie sieht eine Abfrage mit curl aus?** Ja: Der Tab Textreader akzeptiert PDF, Bilder, Word (`.docx`), Excel (`.xlsx`), `.txt`, `.xml` und `.html`. Hat der Textreader die **Vorschau-PDF** erzeugt, die die ELO-Clients zeigen, gibt es im Tab die Schaltfläche *Show the preview*, die sie in einem Fenster öffnet. **In der Test-VM getestet**: Eine Word-Datei erhält wenige Sekunden nach dem Text eine Vorschau-PDF (35 KB); ein PDF und eine `.txt` erhalten **keine** (ELO zeigt sie unverändert). Alle folgenden Befehle wurden gegen die Test-VM ausgeführt (sie brauchen `jq`):
+
+```bash
+HOST=http://<server>:9090        # where you reach the Indexserver
+IX=$HOST/ix-Contelo               # its web application
+AUTH="user:password"              # an ELO user
+
+# 1) Ask for the results of an archived document (objId = its ELO object id)
+curl -s -u "$AUTH" -H "Content-Type: application/json" -X POST "$IX/rest/IXServicePortIF/checkoutDoc" -d '{"objId":"358786","editInfoZ":{"bset":"-1","sordZ":{"bset":"72057594037927935"}},"lockZ":{"bset":"0"}}' -o doc.json
+# result.document.docs[0].fulltextContent.url = the text; result.document.docs[0].preview.url = the preview PDF.
+# Both are missing until the Textreader has finished: repeat the call every few seconds.
+
+# 2) Download them. ELO answers with its internal host name (https://SRV01:9093/...): keep path and query only.
+FT=$(jq -r '.result.document.docs[0].fulltextContent.url' doc.json | sed -E 's#^https?://[^/]+##')
+PV=$(jq -r '.result.document.docs[0].preview.url' doc.json | sed -E 's#^https?://[^/]+##')
+curl -s -u "$AUTH" "$HOST$FT" -o text.txt
+curl -s -u "$AUTH" "$HOST$PV" -o preview.pdf
+
+# 3) Direct OCR of an image, with the position of every character (output format 7; 4 returns a searchable PDF)
+B64=$(base64 -w0 scan.png)
+printf '{"ocrInfo":{"recognizeFile":{"imageData":{"data":"%s","contentType":".png"},"pageNo":0,"outputFormat":7,"recognizeLangs":["German"]}}}' "$B64" > request.json
+curl -s -u "$AUTH" -H "Content-Type: application/json" -X POST "$IX/rest/IXServicePortIF/processOcr" -d @request.json -o ocr.json
+U=$(jq -r '.result.recognizeFile.textData.stream.url' ocr.json)
+curl -s -u "$AUTH" "$IX/rest/$U" -o positions.xml   # UTF-16 XML; the stream can be read only once
+```
+
+Jeder Befehl wurde gegen ELO ausgeführt; der Tab Textreader zeigt denselben Block.
+
 ### ELO for DATEV
 
 **Wie ist DocXtractor an ELO for DATEV angebunden?** Über den **IX Importer**: Der Mandant `Invoice4Datev` sucht im Indexserver die Maske `Beleg` mit `DX_STATUS = Start` (**getestet**).
