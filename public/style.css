@@ -54,3 +54,7 @@ dialog { width: min(760px, 94vw); max-height: 86vh; overflow: auto; background: 
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog a { color: var(--accent); text-decoration: none; font-weight: 600; }
 iframe.pdf { width: 100%; height: 75vh; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+
+.ocr-overlay { width: 100%; height: auto; max-width: 1240px; border: 1px solid var(--border, #d0d7de); background: #fff; }
+.ocr-box { fill: rgba(25, 118, 210, 0.12); stroke: #1976d2; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ocr-box:hover { fill: rgba(245, 124, 0, 0.35); stroke: #f57c00; }

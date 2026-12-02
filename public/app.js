@@ -7,6 +7,7 @@ import { connectionCards } from './connection.js';
 import { waiting, formatElapsed, guardedRefresh } from './wait.js';
 import { colorLog } from './logview.js';
 import { openFileModal } from './filemodal.js';
+import { ocrOverlay } from './ocrview.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
 function h(tag, props = {}, ...children) {
@@ -332,6 +333,30 @@ async function ocrTab(view) {
       }, 'Archiving and waiting for the Textreader...');
     }
   };
+  // OCR with positions: the image the OCR read, with the box of every word or character drawn over it.
+  const imageFile = h('input', { type: 'file', accept: '.png,.jpg,.jpeg' });
+  const language = h('select', {}, ...['German', 'English', 'French', 'Spanish', 'Italian'].map((l) => h('option', { value: l }, l)));
+  const positionsOut = h('div');
+  const showPositions = async () => {
+    const [upload] = await readFiles(imageFile);
+    if (!upload) { positionsOut.replaceChildren(h('p', { class: 'warn' }, 'Choose a PNG or JPEG image first.')); return; }
+    const mime = /.jpe?g$/i.test(upload.name) ? 'image/jpeg' : 'image/png';
+    const src = `data:${mime};base64,${upload.base64}`;
+    await busy(positionsOut, async () => {
+      const result = await api('/api/ocr/positions', { ...upload, language: language.value });
+      remember(`OCR positions ${upload.name}`, { 'ocr.characters': String(result.characters), 'ocr.words': String(result.words.length) });
+      const picture = h('div');
+      const draw = (mode) => picture.replaceChildren(ocrOverlay(src, result, mode));
+      const mode = h('select', { onchange: () => draw(mode.value) }, h('option', { value: 'words' }, 'Boxes per word'), h('option', { value: 'chars' }, 'Boxes per character'));
+      draw('words');
+      positionsOut.replaceChildren(
+        flow([['Image', `${result.width} x ${result.height} px`], ['OCR', `${result.characters} characters`], ['Words', String(result.words.length)]], 2, { finished: true }),
+        h('p', { class: 'hint' }, 'Coordinates are pixels of the image, origin at the top left. Hover a box to see its text and [left, top, right, bottom].'),
+        h('div', { class: 'row' }, mode, h('button', { onclick: () => download(`${upload.name}.positions.json`, JSON.stringify(result.words, null, 1)) }, 'Download words (JSON)')),
+        picture, h('pre', {}, result.text));
+    }, 'Running the OCR on the image...');
+  };
+
   // Restart: bound to the machine shown now, so that a later change of machine cannot restart another one.
   const restartBox = h('div');
   const [seen, shown] = await Promise.all([api('/api/learn/options'), api('/api/config')]);
@@ -351,6 +376,10 @@ async function ocrTab(view) {
   view.append(card('ELO Textreader',
     h('p', { class: 'hint' }, 'The file is archived in "DocXtractor Lab/Textreader"; the app then downloads the full text ELO Textreader produced. The Textreader returns plain text, not invoice fields.'),
     h('div', { class: 'row' }, files, h('button', { class: 'primary', onclick: () => run() }, 'Extract text'))), output,
+  card('OCR with character positions',
+    h('p', { class: 'hint' }, 'Sends the image straight to the OCR of the Indexserver (processOcr) and draws what it recognised over the image. The Textreader tab above only returns plain text; this shows the position of each character, which is what the OCR produces for ELO (application/ocr-charpos).'),
+    h('div', { class: 'row' }, imageFile, language, h('button', { class: 'primary', onclick: () => showPositions() }, 'Recognise and draw boxes')),
+    positionsOut),
   card('Restart',
     h('p', { class: 'hint' }, `The Textreader gets its documents from the Indexserver. If every file ends with "no full text", restart them on ${machine}. On the test VM, restarting the Indexserver was what unblocked a queue that had been stuck since the day before.`),
     h('div', { class: 'row' },

@@ -19,6 +19,7 @@ import { extract, buildPrompt, PROVIDERS, SCHEMAS } from './lib/extract.mjs';
 import { createSimulatorBridge, createIxSimulator } from './lib/simulator.mjs';
 import { llmSettingsFromEnv } from './lib/config.mjs';
 import { createElo, sendViaIxImporter, readObject, findByMask, ocrLanguages, textreaderExtract } from './lib/elo.mjs';
+import { ocrPositions } from './lib/ocr-positions.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const STATIC = {
@@ -33,6 +34,7 @@ const STATIC = {
   '/wait.js': ['public/wait.js', 'text/javascript'],
   '/logview.js': ['public/logview.js', 'text/javascript'],
   '/filemodal.js': ['public/filemodal.js', 'text/javascript'],
+  '/ocrview.js': ['public/ocrview.js', 'text/javascript'],
   '/connection-pick.js': ['public/connection-pick.js', 'text/javascript'],
   '/learning-diff.js': ['public/learning-diff.js', 'text/javascript'],
   '/style.css': ['public/style.css', 'text/css'],
@@ -459,6 +461,11 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     'POST /api/ocr': async (body) => {
       const trace = [];
       return { ...(await textreaderExtract(elo, body, trace)), trace };
+    },
+    // OCR straight on the image data: text with the position of every character, to draw over the image.
+    'POST /api/ocr/positions': async (body) => {
+      const trace = [];
+      return { ...(await ocrPositions(elo, body, trace)), trace };
     },
     'GET /api/ocr/languages': async () => ocrLanguages(elo),
     'GET /api/elo/integration': async () => discoverIntegration(elo),
