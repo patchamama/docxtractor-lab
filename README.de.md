@@ -611,6 +611,16 @@ Bei ELO for DATEV gibt es zusätzlich einen Dateischritt: Nach der formellen Pr�
 
 **Jede Datei im Tab Textreader endet mit „no full text“. Was tun?** Der Textreader erhält seine Dokumente vom ELO-Indexserver, also beide prüfen. In der Test-VM waren Textreader und iSearch gesund, das Berichtslog des Textreaders (`tr2-report.log`) zeigte seit dem Vortag keinen Auftrag, und der Sende-Thread des Indexservers (`ft-send-1`) lebte, war aber nach PostgreSQL-Verbindungsfehlern untätig. **Ein Neustart des Indexserver-Dienstes (`ELO-SRV01-1`) hat es gelöst**: der Text kam nach 70 s zurück. Der Tab hat *Restart the Textreader* und *Restart the Indexserver*. Der Indexserver braucht etwa drei Minuten, bis er wieder antwortet, und liefert währenddessen „403 Access Denied“ (**getestet**; die Ursache des Stillstands ist eine Schlussfolgerung).
 
+**Was liefert der Textreader und wie ist er in ELO eingebunden?** Der Indexserver übergibt jedes archivierte Dokument als Auftrag pro Konvertierung an den ELO Textreader, sichtbar in `tr2-report.log`:
+
+| Auftrag | Ausgabe | Verwendung |
+|---|---|---|
+| **FT** (Volltext) | `text/plain; charset=utf-8` | Der `fulltextContent` des Dokuments und der iSearch-Index. Das lädt der Tab Textreader herunter: reiner Text, keine Felder, kein Layout. |
+| **OCR** (Bilder, gescannte PDFs) | `application/ocr-charpos` | Text mit der Position jedes Zeichens (in den Logs gesehen; das Lab ruft ihn **nicht** ab). |
+| **PV** (Vorschau) | `application/pdf` | Die Vorschau in den ELO-Clients. |
+
+In der Test-VM getestet: ein PDF lieferte seinen Text in 38-70 s, ein PNG 297 Zeichen Text (85 s) und eine PDF-Vorschau (98 s) bei ausgelasteter Warteschlange. Der Indexserver bietet außerdem `processOcr`, das die OCR direkt auf Bilddaten ausführt. Mit Ausgabeformat 4 liefert es ein durchsuchbares PDF (**getestet**). Bei den Zeichenpositions-Formaten (0-3, `application/ocr-charpos`) gelingt der Aufruf, aber der verlinkte Stream (`/ix-Contelo/rest/getstream?...`) kam mit 0 Bytes zurück; die Positionen ließen sich daher noch nicht anzeigen. Antwortet `processOcr` mit `Unknown ticket`, den Indexserver neu starten (der OCR-Dienst hielt eine Sitzung, die der Indexserver nicht mehr kannte; **getestet**, Ursache geschlussfolgert).
+
 ### ELO for DATEV
 
 **Wie ist DocXtractor an ELO for DATEV angebunden?** Über den **IX Importer**: Der Mandant `Invoice4Datev` sucht im Indexserver die Maske `Beleg` mit `DX_STATUS = Start` (**getestet**).
