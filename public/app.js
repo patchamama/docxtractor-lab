@@ -384,6 +384,45 @@ async function ocrTab(view) {
     const sample = sampleList.find((s) => s.id === sampleChoice.value);
     return showPositions({ name: `${sample.id}_${sample.number}.png`, base64: paintInvoice(sample.lines) });
   };
+  // The whole document as Word, HTML and Markdown, rebuilt from the words and their positions.
+  const MAX_CONVERT_PAGES = 30;
+  const convertOut = h('div');
+  const convertProgress = h('p', { class: 'hint' });
+  const saveFile = (file) => {
+    const bytes = Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0));
+    const link = h('a', { href: URL.createObjectURL(new Blob([bytes], { type: file.contentType })), download: file.fileName });
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+  const convertDocument = async () => {
+    const [upload] = await readFiles(imageFile);
+    if (!upload) { convertOut.replaceChildren(h('p', { class: 'warn' }, 'Choose a PDF or an image first.')); return; }
+    const isPdf = /\.pdf$/i.test(upload.name);
+    await busy(convertOut, async () => {
+      const pages = [];
+      let total = 1;
+      for (let n = 1; n <= Math.min(total, MAX_CONVERT_PAGES); n += 1) {
+        convertProgress.textContent = `Page ${n} of ${total}: image and OCR...`;
+        let image = upload;
+        if (isPdf) {
+          const page = await pdfPageToPng(upload.base64, n);
+          total = page.pages;
+          image = { name: `${upload.name.replace(/\.pdf$/i, '')}-page-${n}.png`, base64: page.base64 };
+        }
+        pages.push({ words: (await api('/api/ocr/positions', { ...image, language: language.value })).words });
+      }
+      const name = upload.name.replace(/\.[^.]+$/, '');
+      const files = {};
+      for (const format of ['docx', 'html', 'md']) files[format] = await api('/api/ocr/export', { pages, name, format });
+      convertProgress.textContent = '';
+      convertOut.replaceChildren(
+        h('p', { class: 'ok' }, `${pages.length} page(s) converted${total > pages.length ? ` (only the first ${MAX_CONVERT_PAGES} of ${total})` : ''}. Rebuilt from the words and their positions: headings, paragraphs and tables are guessed from the layout.`),
+        h('div', { class: 'row' },
+          h('button', { class: 'primary', onclick: () => saveFile(files.docx) }, 'Download Word (.docx)'),
+          h('button', { class: 'primary', onclick: () => saveFile(files.html) }, 'Download HTML'),
+          h('button', { class: 'primary', onclick: () => saveFile(files.md) }, 'Download Markdown')));
+    }, 'Converting the document (one OCR run per page)...');
+  };
   const showPositions = async (given) => {
     let upload = given ?? (await readFiles(imageFile))[0];
     if (!upload) { positionsOut.replaceChildren(h('p', { class: 'warn' }, 'Choose a PNG, JPEG or PDF file, or a sample invoice, first.')); return; }
@@ -455,13 +494,15 @@ async function ocrTab(view) {
       h('h3', {}, 'Example with curl'),
       h('p', { class: 'hint' }, 'Each command was run against the test VM. jq is used to read the JSON.'),
       h('pre', {}, CURL_EXAMPLE),
-      h('p', { class: 'hint' }, 'Sources the Textreader converted in its logs: PDF, PNG, HTML and XML. Its configuration holds its own HTTP port (localhost:8100) and an admin user, but that port is internal to ELO: it is not documented in the Indexserver API and this lab does not use it. To get HTML or Word from a scan, build it from the word boxes (see the card below) or use another tool; the Textreader itself does not return those formats.')),
+      h('p', { class: 'hint' }, 'Sources the Textreader converted in its logs: PDF, PNG, HTML and XML. Its configuration names the HTTP port 8100, but on the test VM nothing listens there: the Textreader listens on 9060 (HTTP: every path tried answered 404, so no usable API was found), 9061, 50666 and 50667. Its ABBYY FineReader Engine 12.5 runs as child processes of the Textreader with an ELO OEM licence file that ELO writes to a temporary folder at each start; the lab does not use it. Word, HTML and Markdown are therefore built by the lab from the word boxes: the button Convert to Word, HTML and Markdown (card below) rebuilds headings, paragraphs and tables from the layout, so they are a good guess, not ABBYY output.')),
     ),
 
   card('OCR with character positions',
     h('p', { class: 'hint' }, 'Upload an image or a PDF (a PDF page is turned into an image in the browser first). It is sent straight to the OCR of the Indexserver (processOcr) and draws what it recognised over the image. The Textreader tab above only returns plain text; this shows the position of each character, which is what the OCR produces for ELO (application/ocr-charpos).'),
     h('div', { class: 'row' }, imageFile, h('label', { class: 'hint' }, 'PDF page ', pageNumber), language, h('button', { class: 'primary', onclick: () => showPositions() }, 'Recognise and draw boxes')),
     h('div', { class: 'row' }, h('span', { class: 'hint' }, 'Or test with a sample invoice:'), sampleChoice, h('button', { onclick: () => useSample() }, 'Test with this invoice')),
+    h('div', { class: 'row' }, h('span', { class: 'hint' }, 'Convert the chosen file (every page of a PDF) to an editable document:'), h('button', { onclick: () => convertDocument() }, 'Convert to Word, HTML and Markdown')),
+    convertProgress, convertOut,
     positionsOut),
   card('Restart',
     h('p', { class: 'hint' }, `The Textreader gets its documents from the Indexserver. If every file ends with "no full text", restart them on ${machine}. On the test VM, restarting the Indexserver was what unblocked a queue that had been stuck since the day before.`),
