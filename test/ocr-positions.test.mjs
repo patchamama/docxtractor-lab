@@ -62,3 +62,39 @@ test('every sample invoice has the lines to paint it as an image: vendor, number
     assert.equal(invoiceImageLines(inv).filter((l) => (l.text ?? '').includes(' x ')).length, inv.items.length);
   }
 });
+
+import { createApp } from '../server.mjs';
+
+test('pdf.js and its worker are served as JavaScript so the browser can turn a PDF into an image', async () => {
+  const server = createApp();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    for (const route of ['/vendor/pdf.mjs', '/vendor/pdf.worker.mjs', '/pdfimage.js']) {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}${route}`);
+      assert.equal(res.status, 200, route);
+      assert.match(res.headers.get('content-type'), /javascript/, route);
+      assert.ok((await res.text()).length > 500, route);
+    }
+  } finally { server.close(); }
+});
+
+test('a word also ends where the next character is on another line or far to the right, even without a space', () => {
+  const box = (c, left, top, right, bottom) => ({ c, org: c, left, top, right, bottom });
+  const words = wordsFromChars([
+    box('a', 10, 10, 20, 30), box('b', 22, 10, 32, 30), // one word
+    box('c', 200, 10, 210, 30),                           // same line, far to the right (another column)
+    box('d', 212, 12, 222, 32),                           // continues "c"
+    box('e', 214, 60, 224, 80),                           // below: the next line, to the right of the previous character
+  ]);
+  assert.deepEqual(words.map((w) => w.text), ['ab', 'cd', 'e']);
+  assert.deepEqual({ top: words[1].top, bottom: words[1].bottom }, { top: 10, bottom: 32 });
+});
+
+test('punctuation, whose box is short, stays inside its word', () => {
+  const box = (c, left, top, right, bottom) => ({ c, org: c, left, top, right, bottom });
+  const words = wordsFromChars([
+    box('C', 10, 10, 30, 40), box('B', 32, 10, 52, 40), box('-', 54, 26, 62, 28), box('2', 64, 10, 84, 40), // CB-2
+    box('5', 120, 10, 140, 40), box(',', 142, 36, 146, 46), box('5', 148, 10, 168, 40),                      // 5,5 (comma hangs below)
+  ]);
+  assert.deepEqual(words.map((w) => w.text), ['CB-2', '5,5']);
+});

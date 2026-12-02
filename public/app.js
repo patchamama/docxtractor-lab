@@ -8,6 +8,7 @@ import { waiting, formatElapsed, guardedRefresh } from './wait.js';
 import { colorLog } from './logview.js';
 import { openFileModal } from './filemodal.js';
 import { ocrOverlay } from './ocrview.js';
+import { pdfPageToPng } from './pdfimage.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
 function h(tag, props = {}, ...children) {
@@ -334,7 +335,8 @@ async function ocrTab(view) {
     }
   };
   // OCR with positions: the image the OCR read, with the box of every word or character drawn over it.
-  const imageFile = h('input', { type: 'file', accept: '.png,.jpg,.jpeg' });
+  const imageFile = h('input', { type: 'file', accept: '.png,.jpg,.jpeg,.pdf' });
+  const pageNumber = h('input', { type: 'number', min: '1', value: '1', title: 'Page of the PDF', style: 'width:5em' });
   const language = h('select', {}, ...['German', 'English', 'French', 'Spanish', 'Italian'].map((l) => h('option', { value: l }, l)));
   const positionsOut = h('div');
   // A sample invoice is painted on a canvas (white page, black text) and sent as a PNG, like a scan.
@@ -364,8 +366,20 @@ async function ocrTab(view) {
     return showPositions({ name: `${sample.id}_${sample.number}.png`, base64: paintInvoice(sample.lines) });
   };
   const showPositions = async (given) => {
-    const upload = given ?? (await readFiles(imageFile))[0];
-    if (!upload) { positionsOut.replaceChildren(h('p', { class: 'warn' }, 'Choose a PNG or JPEG image, or a sample invoice, first.')); return; }
+    let upload = given ?? (await readFiles(imageFile))[0];
+    if (!upload) { positionsOut.replaceChildren(h('p', { class: 'warn' }, 'Choose a PNG, JPEG or PDF file, or a sample invoice, first.')); return; }
+    let converted = '';
+    if (/.pdf$/i.test(upload.name)) {
+      // A PDF is turned into an image first (pdf.js, in this browser); the OCR then reads that image.
+      try {
+        const page = await pdfPageToPng(upload.base64, Number(pageNumber.value));
+        upload = { name: `${upload.name.replace(/.pdf$/i, '')}-page-${page.page}.png`, base64: page.base64 };
+        converted = `PDF page ${page.page} of ${page.pages} converted to an image. `;
+      } catch (error) {
+        positionsOut.replaceChildren(h('p', { class: 'bad' }, `The PDF could not be turned into an image: ${error.message}`));
+        return;
+      }
+    }
     const mime = /.jpe?g$/i.test(upload.name) ? 'image/jpeg' : 'image/png';
     const src = `data:${mime};base64,${upload.base64}`;
     await busy(positionsOut, async () => {
@@ -377,7 +391,7 @@ async function ocrTab(view) {
       draw('words');
       positionsOut.replaceChildren(
         flow([['Image', `${result.width} x ${result.height} px`], ['OCR', `${result.characters} characters`], ['Words', String(result.words.length)]], 2, { finished: true }),
-        h('p', { class: 'hint' }, 'Coordinates are pixels of the image, origin at the top left. Hover a box to see its text and [left, top, right, bottom].'),
+        h('p', { class: 'hint' }, `${converted}Coordinates are pixels of the image, origin at the top left. Hover a box to see its text and [left, top, right, bottom].`),
         h('div', { class: 'row' }, mode, h('button', { onclick: () => download(`${upload.name}.positions.json`, JSON.stringify(result.words, null, 1)) }, 'Download words (JSON)')),
         picture, h('pre', {}, result.text));
     }, 'Running the OCR on the image...');
@@ -403,8 +417,8 @@ async function ocrTab(view) {
     h('p', { class: 'hint' }, 'The file is archived in "DocXtractor Lab/Textreader"; the app then downloads the full text ELO Textreader produced. The Textreader returns plain text, not invoice fields.'),
     h('div', { class: 'row' }, files, h('button', { class: 'primary', onclick: () => run() }, 'Extract text'))), output,
   card('OCR with character positions',
-    h('p', { class: 'hint' }, 'Sends the image straight to the OCR of the Indexserver (processOcr) and draws what it recognised over the image. The Textreader tab above only returns plain text; this shows the position of each character, which is what the OCR produces for ELO (application/ocr-charpos).'),
-    h('div', { class: 'row' }, imageFile, language, h('button', { class: 'primary', onclick: () => showPositions() }, 'Recognise and draw boxes')),
+    h('p', { class: 'hint' }, 'Upload an image or a PDF (a PDF page is turned into an image in the browser first). It is sent straight to the OCR of the Indexserver (processOcr) and draws what it recognised over the image. The Textreader tab above only returns plain text; this shows the position of each character, which is what the OCR produces for ELO (application/ocr-charpos).'),
+    h('div', { class: 'row' }, imageFile, h('label', { class: 'hint' }, 'PDF page ', pageNumber), language, h('button', { class: 'primary', onclick: () => showPositions() }, 'Recognise and draw boxes')),
     h('div', { class: 'row' }, h('span', { class: 'hint' }, 'Or test with a sample invoice:'), sampleChoice, h('button', { onclick: () => useSample() }, 'Test with this invoice')),
     positionsOut),
   card('Restart',

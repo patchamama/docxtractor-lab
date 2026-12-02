@@ -36,9 +36,12 @@ const STATIC = {
   '/logview.js': ['public/logview.js', 'text/javascript'],
   '/filemodal.js': ['public/filemodal.js', 'text/javascript'],
   '/ocrview.js': ['public/ocrview.js', 'text/javascript'],
+  '/pdfimage.js': ['public/pdfimage.js', 'text/javascript'],
   '/connection-pick.js': ['public/connection-pick.js', 'text/javascript'],
   '/learning-diff.js': ['public/learning-diff.js', 'text/javascript'],
   '/style.css': ['public/style.css', 'text/css'],
+  '/vendor/pdf.mjs': ['node_modules/pdfjs-dist/build/pdf.min.mjs', 'text/javascript'],
+  '/vendor/pdf.worker.mjs': ['node_modules/pdfjs-dist/build/pdf.worker.min.mjs', 'text/javascript'],
   '/vendor/mermaid.js': ['node_modules/mermaid/dist/mermaid.min.js', 'text/javascript'],
 };
 const DOC_LANGUAGES = ['en', 'es', 'de'];
