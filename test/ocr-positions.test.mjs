@@ -49,3 +49,16 @@ test('processOcr is asked for the XML character format and its stream is downloa
   assert.deepEqual(result.words.map((w) => w.text), ['EL', '1', '2']);
   await assert.rejects(ocrPositions(elo, { name: 'x.docx', base64: 'eA==' }), /Unsupported file type/);
 });
+
+import { invoiceImageLines } from '../lib/invoice-image.mjs';
+import { sampleInvoices, germanAmount, germanDate } from '../lib/invoice.mjs';
+
+test('every sample invoice has the lines to paint it as an image: vendor, number, dates, items and totals', () => {
+  for (const inv of sampleInvoices()) {
+    const text = invoiceImageLines(inv).map((l) => l.text ?? '').join('\n');
+    for (const expected of [inv.vendor.name, inv.vendor.vatId, inv.number, germanDate(inv.date), germanAmount(inv.totals.gross), inv.vendor.iban, inv.recipient.name, inv.items.at(-1).article]) {
+      assert.ok(text.includes(expected), `${inv.id} lacks ${expected}`);
+    }
+    assert.equal(invoiceImageLines(inv).filter((l) => (l.text ?? '').includes(' x ')).length, inv.items.length);
+  }
+});

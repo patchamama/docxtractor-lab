@@ -337,9 +337,35 @@ async function ocrTab(view) {
   const imageFile = h('input', { type: 'file', accept: '.png,.jpg,.jpeg' });
   const language = h('select', {}, ...['German', 'English', 'French', 'Spanish', 'Italian'].map((l) => h('option', { value: l }, l)));
   const positionsOut = h('div');
-  const showPositions = async () => {
-    const [upload] = await readFiles(imageFile);
-    if (!upload) { positionsOut.replaceChildren(h('p', { class: 'warn' }, 'Choose a PNG or JPEG image first.')); return; }
+  // A sample invoice is painted on a canvas (white page, black text) and sent as a PNG, like a scan.
+  const paintInvoice = (lines) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1240;
+    canvas.height = 120 + lines.reduce((sum, l) => sum + (l.gap ? 24 : (l.size ?? 26) + 12), 0);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#000';
+    ctx.textBaseline = 'top';
+    let y = 60;
+    for (const line of lines) {
+      if (line.gap) { y += 24; continue; }
+      const size = line.size ?? 26;
+      ctx.font = `${line.bold ? 'bold ' : ''}${size}px Arial`;
+      ctx.fillText(line.text, 60, y);
+      y += size + 12;
+    }
+    return canvas.toDataURL('image/png').split(',')[1];
+  };
+  const sampleList = (await api('/api/ocr/samples')).samples;
+  const sampleChoice = h('select', {}, ...sampleList.map((s) => h('option', { value: s.id }, `${s.title} (${s.number})`)));
+  const useSample = () => {
+    const sample = sampleList.find((s) => s.id === sampleChoice.value);
+    return showPositions({ name: `${sample.id}_${sample.number}.png`, base64: paintInvoice(sample.lines) });
+  };
+  const showPositions = async (given) => {
+    const upload = given ?? (await readFiles(imageFile))[0];
+    if (!upload) { positionsOut.replaceChildren(h('p', { class: 'warn' }, 'Choose a PNG or JPEG image, or a sample invoice, first.')); return; }
     const mime = /.jpe?g$/i.test(upload.name) ? 'image/jpeg' : 'image/png';
     const src = `data:${mime};base64,${upload.base64}`;
     await busy(positionsOut, async () => {
@@ -379,6 +405,7 @@ async function ocrTab(view) {
   card('OCR with character positions',
     h('p', { class: 'hint' }, 'Sends the image straight to the OCR of the Indexserver (processOcr) and draws what it recognised over the image. The Textreader tab above only returns plain text; this shows the position of each character, which is what the OCR produces for ELO (application/ocr-charpos).'),
     h('div', { class: 'row' }, imageFile, language, h('button', { class: 'primary', onclick: () => showPositions() }, 'Recognise and draw boxes')),
+    h('div', { class: 'row' }, h('span', { class: 'hint' }, 'Or test with a sample invoice:'), sampleChoice, h('button', { onclick: () => useSample() }, 'Test with this invoice')),
     positionsOut),
   card('Restart',
     h('p', { class: 'hint' }, `The Textreader gets its documents from the Indexserver. If every file ends with "no full text", restart them on ${machine}. On the test VM, restarting the Indexserver was what unblocked a queue that had been stuck since the day before.`),

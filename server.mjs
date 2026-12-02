@@ -20,6 +20,7 @@ import { createSimulatorBridge, createIxSimulator } from './lib/simulator.mjs';
 import { llmSettingsFromEnv } from './lib/config.mjs';
 import { createElo, sendViaIxImporter, readObject, findByMask, ocrLanguages, textreaderExtract } from './lib/elo.mjs';
 import { ocrPositions } from './lib/ocr-positions.mjs';
+import { invoiceImageLines } from './lib/invoice-image.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const STATIC = {
@@ -467,6 +468,8 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
       const trace = [];
       return { ...(await ocrPositions(elo, body, trace)), trace };
     },
+    // The five reference invoices as text lines; the browser paints them as images to test the OCR with.
+    'GET /api/ocr/samples': async () => ({ samples: sampleInvoices().map((inv) => ({ id: inv.id, title: inv.title, number: inv.number, lines: invoiceImageLines(inv) })) }),
     'GET /api/ocr/languages': async () => ocrLanguages(elo),
     'GET /api/elo/integration': async () => discoverIntegration(elo),
     'GET /api/sim': async () => ({ ...publicLlm(), providers: PROVIDERS, documentTypes: Object.keys(SCHEMAS), running: Boolean(simulator), eloUrl: simulator?.url ?? '', active: target.type === 'simulator' }),
