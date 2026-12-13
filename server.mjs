@@ -6,6 +6,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { readConfig, publicConfig } from './lib/config.mjs';
+import { createImporter, ensureInvoiceForm } from './lib/elo-importer.mjs';
 import { createDockerBridge } from './lib/docker-bridge.mjs';
 import { createBridge } from './lib/vm.mjs';
 import { planStacks, describeState } from './lib/stack.mjs';
@@ -201,6 +202,9 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     docker.seed();
     // Stacks written by other senders (for example an ELO flow) are picked up like the importer's polling does.
     setInterval(() => docker.processPending().catch(() => {}), 5000).unref();
+    // An ELO without DocXtractor: the documents this lab sends are answered by the lab itself.
+    const importer = createImporter({ elo: () => realElo, settings: () => llm });
+    setInterval(() => { if (config.eloUrl && config.eloPassword) importer.poll().catch(() => {}); }, 5000).unref();
   }
 
   const routes = {
@@ -216,6 +220,7 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
       return { tours, running: tourRunning };
     },
     'POST /api/tour/start': async () => {
+      if (docker) throw new HttpError(400, 'The guided tour drives a desktop browser, which the container does not have: run the lab on your computer for it');
       if (!config.eloUrl || !config.eloUser || !config.eloPassword) throw new HttpError(400, 'ELO_IX_URL, ELO_USER and ELO_PASSWORD must be set in .env');
       if (tourRunning) throw new HttpError(409, 'A tour is already running');
       tourRunning = true;
@@ -504,6 +509,8 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     }),
     'POST /api/elo/send': async (body) => {
       const trace = [];
+      // The invoice form comes with DocXtractor; a Docker installation creates it on first use.
+      if (docker && target.type === 'docker' && config.eloUrl && config.eloPassword) await ensureInvoiceForm(elo).catch((error) => { throw new HttpError(502, `The invoice form "Beleg" could not be created: ${error.message}`); });
       return { ...(await sendViaIxImporter(elo, body, trace)), trace };
     },
     'GET /api/elo/object': async (_, query) => readObject(elo, query.get('id')),

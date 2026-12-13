@@ -274,7 +274,7 @@ const ELO_STEPS = [['Container', 'metadata form Beleg'], ['Document', 'upload PD
 async function eloTab(view) {
   const file = h('input', { type: 'file', accept: '.pdf,.tif,.tiff' });
   const container = h('input', { value: 'Beleg' });
-  const documentMask = h('input', { value: 'Freie Eingabe' });
+  const documentMask = h('input', { value: '0' }); // the basic entry form, whatever its language
   const docType = select(['INCOMING', 'OUTGOING']);
   const output = h('div');
   const queue = h('div');
