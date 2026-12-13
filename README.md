@@ -35,6 +35,9 @@ MSSQL_ACCEPT_EULA=Y docker compose up -d --build   # then open http://localhost:
 - The demo databases are created on first use. Their names and main tables follow DocXtractor; the columns are a reconstruction, not the schema of the product.
 - Works: Connection, Exchange folder, ELO, Textreader, Test invoices, Viewer, Simulator, Watcher, Compare, Learning, Database, Logs. Not available without a Windows DocXtractor: license installation, service restarts, Hyper-V and the ABBYY engine.
 
+- **Models**: the Simulator tab loads the models of the chosen provider. Ollama is preset to this computer (`http://host.docker.internal:11434` in Docker), and models that read images are marked for OCR; OpenAI and Anthropic list theirs with the API key.
+- **Status panel**: the header shows whether the real DocXtractor is detected and whether the simulator runs. A container cannot see a native DocXtractor.
+
 ## Contents
 
 - [What it does](#what-it-does)

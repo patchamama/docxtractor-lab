@@ -153,7 +153,7 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
   function mergeLlm(body) {
     const provider = body.provider || llm.provider;
     if (!PROVIDERS[provider]) throw new HttpError(400, 'Unknown provider');
-    const baseUrl = String(body.baseUrl ?? '');
+    const baseUrl = String(body.baseUrl ?? '') || (provider === 'ollama' ? ollamaUrl(config.mode) : '');
     if (baseUrl && baseUrl !== localOllama && !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(baseUrl)) throw new HttpError(400, 'The base URL must use https, or http on this machine');
     const keep = [llm, envLlm].find((s) => s.provider === provider && s.baseUrl === baseUrl && s.apiKey);
     return { provider, model: String(body.model ?? ''), baseUrl, apiKey: body.apiKey || keep?.apiKey || '' };
