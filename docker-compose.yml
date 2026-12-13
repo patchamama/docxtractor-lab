@@ -1,0 +1,42 @@
+# DocXtractor Lab with a simulated DocXtractor and a real SQL Server.
+#   MSSQL_ACCEPT_EULA=Y docker compose up -d --build     then open http://localhost:5200
+# Starting SQL Server means accepting the Microsoft EULA (Developer edition: not for production).
+# The SQL Server image is amd64 only; on Apple Silicon enable Rosetta in Docker Desktop.
+name: docxtractor-lab
+
+services:
+  lab:
+    build: .
+    image: docxtractor-lab:local
+    restart: unless-stopped
+    init: true
+    ports: ["127.0.0.1:${LAB_PORT:-5200}:8080"]
+    environment:
+      LAB_PORT: ${LAB_PORT:-5200}
+      # An existing ELO, for example http://host.docker.internal:9090/repository/ix
+      ELO_IX_URL: ${ELO_IX_URL:-}
+      ELO_USER: ${ELO_USER:-}
+      ELO_PASSWORD: ${ELO_PASSWORD:-}
+      ELO_PUBLIC_URL: ${ELO_PUBLIC_URL:-}
+      DB_SERVER: mssql
+      DB_USER: sa
+      DB_PASSWORD: ${MSSQL_SA_PASSWORD:-Elo-DocX-2026}
+      LAB_SERVICES: "SQL Server=tcp://mssql:1433"
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: [data-lab:/app/runtime]
+
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: ${MSSQL_ACCEPT_EULA:-N}
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Elo-DocX-2026}
+      MSSQL_MEMORY_LIMIT_MB: 2048
+    ports: ["127.0.0.1:${MSSQL_PORT:-1433}:1433"]
+    volumes: [data-mssql:/var/opt/mssql]
+
+volumes:
+  data-lab:
+  data-mssql:

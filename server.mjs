@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 // DocXtractor Lab: local web server (127.0.0.1 only) over the PowerShell bridge and the ELO REST API.
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
@@ -5,6 +6,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { readConfig, publicConfig } from './lib/config.mjs';
+import { createDockerBridge } from './lib/docker-bridge.mjs';
 import { createBridge } from './lib/vm.mjs';
 import { planStacks, describeState } from './lib/stack.mjs';
 import { readResults } from './lib/results.mjs';
@@ -51,6 +53,7 @@ const STATIC = {
   '/vendor/pdf.worker.mjs': ['node_modules/pdfjs-dist/build/pdf.worker.min.mjs', 'text/javascript'],
   '/vendor/mermaid.js': ['node_modules/mermaid/dist/mermaid.min.js', 'text/javascript'],
 };
+const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 const DOC_LANGUAGES = ['en', 'es', 'de'];
 const MAX_BODY = 40 * 1024 * 1024;
 
@@ -86,7 +89,7 @@ export function assertLocalRequest(headers, port) {
   if (headers['sec-fetch-site'] && !['same-origin', 'none'].includes(headers['sec-fetch-site'])) throw new HttpError(403, 'Cross-site request refused');
 }
 
-export function createApp({ config = readConfig(), bridge = createBridge(config), elo: initialElo = createElo(config), hintsFile = join(ROOT, 'runtime', 'connection-hints.json'), eloFactory = createElo, fetchImpl = fetch, vendorDir = join(ROOT, 'vendor-abbyy'), localConvert = convertWithLocalCopy, learnBackupDir = join(ROOT, 'runtime', 'learn-backups'), tourDir = join(ROOT, 'runtime', 'tours'), startTour } = {}) {
+export function createApp({ config = readConfig(), bridge = createBridge(config), elo: initialElo = createElo(config), hintsFile = join(ROOT, 'runtime', 'connection-hints.json'), eloFactory = createElo, fetchImpl = fetch, vendorDir = join(ROOT, 'vendor-abbyy'), localConvert = convertWithLocalCopy, learnBackupDir = join(ROOT, 'runtime', 'learn-backups'), tourDir = join(ROOT, 'runtime', 'tours'), startTour, sql } = {}) {
   let tourRunning = false;
   // The tour runs in its own process: it drives a browser for minutes and must not block this server.
   const launchTour = (onExit) => {
@@ -120,6 +123,7 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     return credentials.get(machineKey(body.type, body.name));
   }
   function machineOf(body) {
+    if (docker && body.type === 'docker') return { type: 'docker', name: 'Docker' };
     if (!['local', 'vm'].includes(body.type)) throw new HttpError(400, 'Choose this machine or a Hyper-V VM');
     if (body.type === 'vm' && !validVmName(body.name)) throw new HttpError(400, 'Invalid VM name');
     return body.type === 'vm' ? { type: 'vm', name: String(body.name) } : { type: 'local' };
@@ -153,9 +157,12 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
   }
   // The machine the FineReader page converts on (a machine with ELO); null until one is chosen there.
   let abbyyMachine = null;
-  let target = config.vmName ? { type: 'vm', name: config.vmName } : { type: 'local' };
+  const docker = config.mode === 'docker'
+    ? createDockerBridge({ config, settings: () => llm, documentType: () => documentType, fetchImpl, sql })
+    : null;
+  let target = docker ? { type: 'docker', name: 'Docker' } : config.vmName ? { type: 'vm', name: config.vmName } : { type: 'local' };
   let dxRoot = config.dxRoot;
-  const dx = (action, args = {}) => (target.type === 'simulator' ? simulator.bridge.run(action, args) : bridge.run(action, { ...args, dxRoot }, target, undefined, credentials.get(machineKey(target.type, target.name))));
+  const dx = (action, args = {}) => (target.type === 'simulator' ? simulator.bridge.run(action, args) : target.type === 'docker' ? docker.run(action, args) : bridge.run(action, { ...args, dxRoot }, target, undefined, credentials.get(machineKey(target.type, target.name))));
   const hostId = () => `${target.type}:${target.name ?? 'local'}:${dxRoot}`;
   // Destructive actions must name the host the user looked at; another tab may have switched it.
   const assertSameHost = (body) => {
@@ -178,6 +185,23 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     if (!body.key || String(body.key).trim().toLowerCase() === '$default' || !body.docClass) throw new HttpError(400, 'Choose one specific learn key; $Default is shared by all vendors');
     return { docClass: String(body.docClass), key: String(body.key) };
   };
+
+  // The public links point at the host; they are checked from inside through the Indexserver address.
+  const checkDockerLinks = (links) => Promise.all(links.map(async (link) => {
+    try {
+      const inside = new URL(new URL(link.url).pathname, config.eloUrl);
+      const response = await fetchImpl(inside.href, { signal: AbortSignal.timeout(5000), redirect: 'manual' });
+      return { ...link, reachable: true, status: response.status };
+    } catch {
+      return { ...link, reachable: false };
+    }
+  }));
+
+  if (docker) {
+    docker.seed();
+    // Stacks written by other senders (for example an ELO flow) are picked up like the importer's polling does.
+    setInterval(() => docker.processPending().catch(() => {}), 5000).unref();
+  }
 
   const routes = {
     'GET /api/tours': async () => {
@@ -267,10 +291,11 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     'GET /api/config': async () => {
       const sql = config.dbUser ? null : hintOfTarget()?.sql;
       const shown = publicConfig(config);
-      return { ...shown, ...(sql ? { dbServer: sql.server, dbUser: sql.user, dbPasswordSet: Boolean(sql.password) } : {}), target, dxRoot };
+      return { ...shown, ...(sql ? { dbServer: sql.server, dbUser: sql.user, dbPasswordSet: Boolean(sql.password) } : {}), target, dxRoot, version: VERSION };
     },
     'GET /api/targets': async () => {
-      const found = await bridge.run('discover', {}, { type: 'local' });
+      const found = docker ? await docker.run('discover') : await bridge.run('discover', {}, { type: 'local' })
+        .catch((error) => ({ targets: [{ type: 'local', name: 'this computer', state: 'Running' }], hyperVError: error.message }));
       const list = hints();
       return {
         ...found,
@@ -281,6 +306,10 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     'POST /api/target/probe': async (body) => {
       const machine = machineOf(body);
       if (body.dxRoot && !validBrowsePath(String(body.dxRoot))) throw new HttpError(400, 'Choose a folder on a drive, for example C:\\');
+      if (machine.type === 'docker') {
+        const probe = await docker.run('probe');
+        return { ...probe, links: await checkDockerLinks(probe.links) };
+      }
       const credential = credentialFor({ ...body, ...machine });
       const probe = await bridge.run('probe', { dxRoot: body.dxRoot || config.dxRoot }, machine, 120_000, credential);
       if (credential) credentials.set(machineKey(machine.type, machine.name), credential);
@@ -318,7 +347,9 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
         if (!own && !reported) throw new HttpError(400, 'The suggested account is only used for addresses that this machine reported');
       }
       const user = String(body.user || hint?.elo?.user || hint?.eloUser || '');
-      const password = String(body.password || hint?.elo?.password || hint?.eloPassword || '');
+      // The password set by the Docker installation goes only to the address and user it was set for.
+      const preset = docker && !body.password && user === config.eloUser && url.href.replace(/\/+$/, '') === config.eloUrl ? config.eloPassword : '';
+      const password = String(body.password || preset || hint?.elo?.password || hint?.eloPassword || '');
       if (!user || !password) throw new HttpError(400, 'Enter the ELO user and password');
       const candidate = eloFactory({ eloUrl: url.href.replace(/\/+$/, ''), eloUser: user, eloPassword: password, eloParentId: config.eloParentId });
       try {
@@ -334,13 +365,19 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
       return { ok: true, eloUrl: config.eloUrl, eloUser: config.eloUser };
     },
     'POST /api/target': async (body) => {
-      if (!['vm', 'local', 'simulator'].includes(body.type)) throw new HttpError(400, 'Unknown target type');
+      if (!['vm', 'local', 'simulator', ...(docker ? ['docker'] : [])].includes(body.type)) throw new HttpError(400, 'Unknown target type');
       if (body.type === 'simulator') {
         elo = (await startSimulator()).elo;
         target = { type: 'simulator', name: 'Simulator' };
         return { target, dxRoot, eloUrl: simulator.url };
       }
       const machine = machineOf(body);
+      if (machine.type === 'docker') {
+        elo = realElo;
+        target = machine;
+        dxRoot = config.dxRoot;
+        return { target, dxRoot };
+      }
       const folder = String(body.dxRoot || dxRoot);
       // Only a folder with the DocXtractor program file can be selected.
       if (!validBrowsePath(folder) || folder === '') throw new HttpError(400, 'Choose the DocXtractor folder');

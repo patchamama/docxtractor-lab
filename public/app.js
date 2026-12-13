@@ -773,7 +773,11 @@ async function simulatorTab(view) {
   const prompt = h('div');
   const activate = (type) => busy(note, async () => {
     if (type === 'simulator') await save();
-    const answer = await api('/api/target', type === 'simulator' ? { type } : { type: 'vm', name: (await api('/api/config')).vmName });
+    const real = async () => {
+      const config = await api('/api/config');
+      return config.mode === 'docker' ? { type: 'docker' } : config.vmName ? { type: 'vm', name: config.vmName } : { type: 'local' };
+    };
+    const answer = await api('/api/target', type === 'simulator' ? { type } : await real());
     note.replaceChildren(h('p', { class: 'ok' }, type === 'simulator' ? `All tabs now talk to the simulator (Exchange, ELO and Textreader). IX base URL: ${answer.eloUrl}` : 'All tabs now talk to the real system again.'));
     await refreshHealth();
   });
@@ -853,7 +857,7 @@ async function database(view) {
   const config = await api('/api/config');
   const server = h('input', { value: config.dbServer });
   const user = h('input', { value: config.dbUser });
-  const password = h('input', { type: 'password', placeholder: config.dbPasswordSet ? 'stored in .env' : '' });
+  const password = h('input', { type: 'password', placeholder: config.dbPasswordSet ? (config.mode === 'docker' ? 'set by the installation' : 'stored in .env') : '' });
   const databases = h('div');
   const tables = h('div');
   const rows = h('div');
@@ -873,6 +877,7 @@ async function database(view) {
   });
   view.append(card('SQL Server (read-only)', h('p', { class: 'hint' }, 'Only SELECT statements built by the app are executed. Columns that look like passwords are masked. See the documentation for what each DocXtractor database holds.'),
     h('div', { class: 'row' }, field('Server', server), field('User', user), field('Password', password), h('button', { class: 'primary', onclick: connect }, 'Connect')), databases), card('', tables, rows));
+  if (config.mode === 'docker' && config.dbPasswordSet) connect();
 }
 
 // ---------------------------------------------------------------- License
@@ -1010,6 +1015,7 @@ async function refreshHealth() {
   try {
     const [config, status] = await Promise.all([api('/api/config'), api('/api/status')]);
     const coordinator = list(status.services).find((s) => s.name === 'smartFIX CoordinatorKernel');
+    document.getElementById('version').textContent = `v${config.version}`;
     box.replaceChildren(h('span', {}, `Target: ${config.target.name ?? 'local machine'}`),
       h('span', { class: coordinator?.status === 'Running' ? 'ok' : 'bad' }, `● CoordinatorKernel ${coordinator?.status ?? 'not found'}`));
   } catch (error) {
@@ -1017,7 +1023,8 @@ async function refreshHealth() {
   }
 }
 
-document.getElementById('tabs').append(...TABS.map(([name], i) => h('button', { onclick: () => openTab(i) }, name)));
+const FEATURED = ['Connection', 'Simulator'];
+document.getElementById('tabs').append(...TABS.map(([name], i) => h('button', { class: FEATURED.includes(name) ? 'featured' : '', onclick: () => openTab(i) }, name)));
 // "#documentation" opens that tab directly.
 const fromHash = TABS.findIndex(([name]) => name.toLowerCase() === decodeURIComponent(location.hash.slice(1)).toLowerCase());
 openTab(Math.max(fromHash, 0));

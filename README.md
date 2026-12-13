@@ -20,6 +20,20 @@ A local test bench for **ELO DocXtractor 6** and the **ELO Textreader**. Send in
 
 > **Use it against test systems only.** The app can write to a VM and to an ELO repository, and can replace the product license.
 
+## Run it in Docker (macOS, Linux, Windows)
+
+No DocXtractor or Windows is needed: DocXtractor is simulated next to a real SQL Server and, if you give one, a real ELO.
+
+```sh
+MSSQL_ACCEPT_EULA=Y docker compose up -d --build   # then open http://localhost:5200
+```
+
+- `MSSQL_ACCEPT_EULA=Y` accepts the Microsoft SQL Server EULA (Developer edition, not for production). The image is amd64: on Apple Silicon enable Rosetta in Docker Desktop.
+- `ELO_IX_URL`, `ELO_USER`, `ELO_PASSWORD` connect an existing ELO; `ELO_PUBLIC_URL` adds the links to its web applications.
+- The DocXtractor folder (`/app/runtime/docxtractor`, a volume) has the Exchange folder of every subsystem.
+- The demo databases are created on first use. Their names and main tables follow DocXtractor; the columns are a reconstruction, not the schema of the product.
+- Works: Connection, Exchange folder, ELO, Textreader, Test invoices, Viewer, Simulator, Watcher, Compare, Learning, Database, Logs. Not available without a Windows DocXtractor: license installation, service restarts, Hyper-V and the ABBYY engine.
+
 ## Contents
 
 - [What it does](#what-it-does)
