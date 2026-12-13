@@ -5,7 +5,8 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
-import { readConfig, publicConfig } from './lib/config.mjs';
+import { readConfig, publicConfig, ollamaUrl } from './lib/config.mjs';
+import { listModels } from './lib/models.mjs';
 import { createImporter, ensureInvoiceForm } from './lib/elo-importer.mjs';
 import { createDockerBridge } from './lib/docker-bridge.mjs';
 import { createBridge } from './lib/vm.mjs';
@@ -147,12 +148,13 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     return simulator;
   }
   const publicLlm = () => ({ provider: llm.provider, model: llm.model, baseUrl: llm.baseUrl, keySet: Boolean(llm.apiKey), documentType });
+  const localOllama = ollamaUrl(config.mode);
   // A stored key only ever goes to the provider and base URL it was configured with.
   function mergeLlm(body) {
     const provider = body.provider || llm.provider;
     if (!PROVIDERS[provider]) throw new HttpError(400, 'Unknown provider');
     const baseUrl = String(body.baseUrl ?? '');
-    if (baseUrl && !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(baseUrl)) throw new HttpError(400, 'The base URL must use https, or http on this machine');
+    if (baseUrl && baseUrl !== localOllama && !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(baseUrl)) throw new HttpError(400, 'The base URL must use https, or http on this machine');
     const keep = [llm, envLlm].find((s) => s.provider === provider && s.baseUrl === baseUrl && s.apiKey);
     return { provider, model: String(body.model ?? ''), baseUrl, apiKey: body.apiKey || keep?.apiKey || '' };
   }
@@ -397,6 +399,16 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
       return { target, dxRoot };
     },
     'GET /api/status': async () => dx('status'),
+    // The status panel: the real DocXtractor and the simulator, whatever the current target is.
+    'GET /api/engines': async () => {
+      const simulated = target.type === 'docker' || target.type === 'simulator';
+      const sim = { state: simulated ? 'active' : simulator ? 'ready' : 'off' };
+      if (docker) return { native: { state: 'unavailable' }, simulator: sim };
+      const machine = target.type === 'vm' ? target : { type: 'local' };
+      const found = await bridge.run('status', { dxRoot }, machine, undefined, credentials.get(machineKey(machine.type, machine.name))).catch(() => null);
+      const service = found?.services?.find((s) => s.name === 'smartFIX CoordinatorKernel');
+      return { native: { state: !service ? 'not-detected' : service.status === 'Running' ? 'running' : 'stopped', where: machine.name ?? 'this computer' }, simulator: sim };
+    },
     'GET /api/samples': async (_, query) => ({ samples: sampleInvoices().map((s) => packageAs(s, ['pdf', 'xml', 'zugferd'].includes(query.get('format')) ? query.get('format') : 'pdf')), vendors: Object.entries(VENDORS).map(([key, v]) => ({ key, name: v.name, known: Boolean(v.known) })) }),
     'POST /api/generate': async (body) => {
       try { return packageAs(randomInvoice(body), body.format || 'pdf'); } catch (error) { throw new HttpError(400, error.message); }
@@ -557,14 +569,15 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     },
     'GET /api/ocr/languages': async () => ocrLanguages(elo),
     'GET /api/elo/integration': async () => discoverIntegration(elo),
-    'GET /api/sim': async () => ({ ...publicLlm(), providers: PROVIDERS, documentTypes: Object.keys(SCHEMAS), running: Boolean(simulator), eloUrl: simulator?.url ?? '', active: target.type === 'simulator' }),
+    'POST /api/sim/models': async (body) => ({ models: await listModels(mergeLlm(body), fetchImpl).catch((error) => { throw new HttpError(502, error.message); }) }),
+    'GET /api/sim': async () => ({ ...publicLlm(), providers: { ...PROVIDERS, ollama: { ...PROVIDERS.ollama, baseUrl: ollamaUrl(config.mode), prefill: true } }, documentTypes: Object.keys(SCHEMAS), running: Boolean(simulator), eloUrl: simulator?.url ?? '', active: target.type === 'simulator' }),
     'POST /api/sim/config': async (body) => {
       llm = mergeLlm(body);
       if (body.documentType && SCHEMAS[body.documentType]) documentType = body.documentType;
       return publicLlm();
     },
     'GET /api/sim/prompt': async (_, query) => ({ prompt: buildPrompt(SCHEMAS[query.get('type')] ? query.get('type') : 'invoice') }),
-    'POST /api/sim/extract': async (body) => extract({ name: body.name, base64: body.base64 }, llm, { documentType }),
+    'POST /api/sim/extract': async (body) => extract({ name: body.name, base64: body.base64, images: body.images }, llm, { documentType }),
     'GET /api/doc': async (_, query) => {
       const lang = DOC_LANGUAGES.includes(query.get('lang')) ? query.get('lang') : 'en';
       const name = query.get('doc') === 'workflows' ? 'workflows' : 'docxtractor';

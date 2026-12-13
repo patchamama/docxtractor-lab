@@ -745,13 +745,39 @@ async function simulatorTab(view) {
   const apiKey = h('input', { type: 'password', placeholder: state.keySet ? 'key configured' : 'API key', size: 24 });
   const documentType = select(state.documentTypes, state.documentType);
   const note = h('div');
+  // The list stays next to the free text field: a model that is not listed can still be typed.
+  const models = h('select', { 'aria-label': 'Available models' });
+  const modelNote = h('span', { class: 'hint' });
+  models.hidden = true;
+  models.addEventListener('change', () => { model.value = models.value; });
+  const loadModels = async () => {
+    modelNote.textContent = 'Loading models...';
+    models.hidden = true;
+    try {
+      const { models: found } = await api('/api/sim/models', { provider: provider.value, baseUrl: baseUrl.value, apiKey: apiKey.value });
+      models.replaceChildren(...found.map((m) => h('option', { value: m.id }, `${m.id}${provider.value === 'ollama' && m.vision ? ' (reads images: OCR)' : ''}`)));
+      models.hidden = !found.length;
+      if (found.length) { if (!found.some((m) => m.id === model.value)) model.value = found[0].id; models.value = model.value; }
+      modelNote.textContent = found.length ? `${found.length} models` : 'No models found';
+    } catch (error) { modelNote.textContent = error.message; }
+  };
   const hints = () => {
     const p = state.providers[provider.value];
     model.placeholder = p.model || 'model name';
     baseUrl.placeholder = p.baseUrl || 'not used';
   };
-  provider.addEventListener('change', hints);
+  provider.addEventListener('change', () => {
+    const p = state.providers[provider.value];
+    model.value = '';
+    baseUrl.value = p.prefill ? p.baseUrl : '';
+    models.hidden = true;
+    modelNote.textContent = '';
+    hints();
+    if (provider.value === 'ollama') loadModels();
+  });
   hints();
+  if (state.providers[provider.value].prefill && !baseUrl.value) baseUrl.value = state.providers[provider.value].baseUrl;
+  if (provider.value === 'ollama' || state.keySet) loadModels();
   const save = () => api('/api/sim/config', { provider: provider.value, model: model.value, baseUrl: baseUrl.value, apiKey: apiKey.value, documentType: documentType.value });
   const file = h('input', { type: 'file', accept: '.pdf,.xml' });
   const result = h('div');
@@ -759,6 +785,12 @@ async function simulatorTab(view) {
     const [upload] = await readFiles(file);
     if (!upload) throw new Error('Select a PDF or XML file');
     await save();
+    // A model with vision reads scans itself: the pages of a PDF go to it as pictures.
+    if (asImages.checked && provider.value !== 'rules' && /\.pdf$/i.test(upload.name)) {
+      const first = await pdfPageToPng(upload.base64, 1);
+      upload.images = [first.base64];
+      for (let page = 2; page <= Math.min(first.pages, 4); page += 1) upload.images.push((await pdfPageToPng(upload.base64, page)).base64);
+    }
     const data = await api('/api/sim/extract', upload);
     const json = JSON.stringify(data.analysis);
     const filled = Object.values(data.analysis.data.analyseresult.fields).filter((f) => f.value !== '');
@@ -770,6 +802,7 @@ async function simulatorTab(view) {
       h('details', {}, h('summary', {}, 'Source document'), documentViewer(upload)));
     remember(`Simulator ${data.provider} ${upload.name}`, Object.fromEntries(filled.map((f) => [f.name, String(f.value)])));
   }, 'Extracting...');
+  const asImages = h('input', { type: 'checkbox' });
   const prompt = h('div');
   const activate = (type) => busy(note, async () => {
     if (type === 'simulator') await save();
@@ -786,8 +819,10 @@ async function simulatorTab(view) {
       h('p', { class: 'hint' }, 'It implements the Exchange directory protocol and the part of the Indexserver REST API this app uses, and answers in the DocXtractor result format. With an LLM provider the whole document is sent to that provider: use test documents unless you are allowed to send real ones.'),
       h('div', { class: 'row' }, field('Provider', provider), field('Model', model), field('Base URL', baseUrl), field('API key (kept in server memory)', apiKey), field('Document type', documentType),
         h('button', { onclick: () => busy(note, async () => { await save(); note.replaceChildren(h('p', { class: 'ok' }, 'Settings saved for this server session.')); }) }, 'Save')),
+      h('div', { class: 'row' }, h('button', { onclick: loadModels }, 'Load models'), models, modelNote),
       h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => activate('simulator') }, 'Use the simulator as target'), h('button', { onclick: () => activate('real') }, 'Back to the real system')), note),
-    card('Try an extraction', h('div', { class: 'row' }, file, h('button', { class: 'primary', onclick: test }, 'Extract')), result),
+    card('Try an extraction', h('div', { class: 'row' }, file, h('button', { class: 'primary', onclick: test }, 'Extract')),
+      h('label', { class: 'check' }, asImages, 'Send the PDF pages as pictures (OCR by the model; needs one that reads images)'), result),
     card('Prompt sent to the LLM', h('button', { onclick: () => busy(prompt, async () => { const data = await api(`/api/sim/prompt?type=${documentType.value}`); prompt.replaceChildren(h('pre', {}, data.prompt)); }) }, 'Show prompt'), prompt));
 }
 
@@ -1010,14 +1045,21 @@ function openTab(index) {
   [...document.querySelectorAll('#tabs button')].forEach((b, i) => b.classList.toggle('active', i === index));
 }
 
+const NATIVE_STATES = { running: ['ok', 'running'], stopped: ['bad', 'stopped'], 'not-detected': ['hint', 'not detected'], unavailable: ['hint', 'not available in Docker'] };
+const SIMULATOR_STATES = { active: ['ok', 'running (current target)'], ready: ['ok', 'running (not the target)'], off: ['hint', 'off'] };
+const engineState = (name, engine, states) => {
+  const [kind, text] = states[engine.state];
+  return h('span', { class: `engine ${kind}`, title: engine.where ? `Looked on ${engine.where}` : '' }, `● ${name}: ${text}`);
+};
+
 async function refreshHealth() {
   const box = document.getElementById('health');
   try {
-    const [config, status] = await Promise.all([api('/api/config'), api('/api/status')]);
-    const coordinator = list(status.services).find((s) => s.name === 'smartFIX CoordinatorKernel');
+    const [config, engines] = await Promise.all([api('/api/config'), api('/api/engines')]);
     document.getElementById('version').textContent = `v${config.version}`;
     box.replaceChildren(h('span', {}, `Target: ${config.target.name ?? 'local machine'}`),
-      h('span', { class: coordinator?.status === 'Running' ? 'ok' : 'bad' }, `● CoordinatorKernel ${coordinator?.status ?? 'not found'}`));
+      engineState('DocXtractor (native)', engines.native, NATIVE_STATES),
+      engineState('Simulator', engines.simulator, SIMULATOR_STATES));
   } catch (error) {
     box.replaceChildren(h('span', { class: 'bad' }, `● ${error.message}`));
   }

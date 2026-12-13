@@ -22,6 +22,8 @@ services:
       DB_USER: sa
       DB_PASSWORD: ${MSSQL_SA_PASSWORD:-Elo-DocX-2026}
       LAB_SERVICES: "SQL Server=tcp://mssql:1433"
+      # Local models: Ollama of this computer.
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes: [data-lab:/app/runtime]
 
