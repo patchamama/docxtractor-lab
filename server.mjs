@@ -160,6 +160,8 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
   }
   // The machine the FineReader page converts on (a machine with ELO); null until one is chosen there.
   let abbyyMachine = null;
+  // A Docker installation has no Windows machine and no PowerShell: only a local copy of the engine could convert.
+  const noAbbyyMachine = config.mode === 'docker' ? 'The direct conversion needs a Windows machine with ELO installed: this lab runs in Docker, which has none' : null;
   const docker = config.mode === 'docker'
     ? createDockerBridge({ config, settings: () => llm, documentType: () => documentType, fetchImpl, sql })
     : null;
@@ -543,8 +545,9 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     // Direct conversion with the ABBYY FineReader Engine. The engine and its licence are never in the repository: they are
     // used where ELO installed them (a machine chosen in the Connection tab or on the FineReader page), or from a local
     // copy kept in the git-ignored folder vendor-abbyy. A small Java program does the work.
-    'GET /api/finereader/status': async () => ({ localCopy: findLocalEngine(vendorDir), machine: abbyyMachine }),
+    'GET /api/finereader/status': async () => ({ localCopy: findLocalEngine(vendorDir), machine: abbyyMachine, unavailable: noAbbyyMachine }),
     'POST /api/finereader/machine': async (body) => {
+      if (noAbbyyMachine) throw new HttpError(400, noAbbyyMachine);
       const machine = machineOf(body);
       const credential = credentialFor({ ...body, ...machine });
       const found = await bridge.run('abbyy-convert', { check: true }, machine, 120_000, credential);
@@ -562,6 +565,7 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
       const source = await readFile(join(ROOT, 'scripts', 'abbyy', 'Convert.java'), 'utf8');
       const job = { name, base64: body.base64, language: body.language, formats: engineFormats(requested), source };
       if (body.engine === 'copy') return finishFiles(await localConvert({ ...job, vendorDir }), requested);
+      if (noAbbyyMachine) throw new HttpError(400, noAbbyyMachine);
       const machine = abbyyMachine ?? (target.type === 'simulator' ? null : target);
       if (!machine) throw new HttpError(400, 'The simulator has no ABBYY engine: choose the machine with ELO');
       const result = await bridge.run('abbyy-convert', job, machine, 600_000, credentials.get(machineKey(machine.type, machine.name)));

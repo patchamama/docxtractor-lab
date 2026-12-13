@@ -73,3 +73,14 @@ test('the preset ELO password is used only for the configured Indexserver', asyn
   const other = await lab.api('/api/elo/connect', { url: 'http://elsewhere:9090/repository/ix', user: 'Administrator', password: '' });
   assert.equal(other.status, 400);
 });
+
+test('the direct ABBYY conversion says it needs Windows, without trying PowerShell', async (t) => {
+  const lab = await start();
+  t.after(lab.close);
+  assert.match((await lab.api('/api/finereader/status')).body.unavailable, /Windows machine with ELO/);
+  for (const [path, body] of [['/api/finereader/machine', { type: 'local' }], ['/api/ocr/direct', { name: 'a.pdf', base64: 'QQ==', language: 'English', formats: ['txt'] }]]) {
+    const res = await lab.api(path, body);
+    assert.equal(res.status, 400);
+    assert.match(res.body.error, /Windows machine with ELO/);
+  }
+});

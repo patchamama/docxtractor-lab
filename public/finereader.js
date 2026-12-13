@@ -58,7 +58,7 @@ async function main() {
   // ---- 1. The engine
   const copy = status.localCopy;
   const engineChoice = h('input', { type: 'radio', name: 'engine', value: 'copy', checked: copy.available, disabled: !copy.available });
-  const machineChoice = h('input', { type: 'radio', name: 'engine', value: 'machine', checked: !copy.available });
+  const machineChoice = h('input', { type: 'radio', name: 'engine', value: 'machine', checked: !copy.available && !status.unavailable, disabled: Boolean(status.unavailable) });
   const machines = targets.targets.filter((t) => t.type === 'vm' || t.type === 'local');
   const machineSelect = h('select', {}, ...machines.map((t, i) => h('option', { value: String(i), selected: status.machine?.name === t.name }, `${t.type === 'local' ? 'This computer' : t.name}${t.state ? ` (${t.state})` : ''}`)));
   const user = h('input', { type: 'text', placeholder: 'user (only if none is saved)', autocomplete: 'off' });
@@ -118,9 +118,9 @@ async function main() {
       h('p', { class: 'hint' }, 'The ABBYY FineReader Engine is not part of this repository. Use the local copy kept in the folder vendor-abbyy (ignored by git), or the engine ELO installed on a machine.'),
       h('p', {}, h('label', { style: INLINE }, engineChoice, ' Local copy (vendor-abbyy): '), copy.available ? h('span', { class: 'ok' }, 'found') : h('span', { class: 'warn' }, copy.reason)),
       h('p', {}, h('label', { style: INLINE }, machineChoice, ' A machine with ELO installed: ')),
-      h('div', { class: 'row' }, machineSelect, h('button', { onclick: () => checkMachine() }, 'Check this machine'),
+      status.unavailable ? h('p', { class: 'warn' }, status.unavailable) : h('div', { class: 'row' }, machineSelect, h('button', { onclick: () => checkMachine() }, 'Check this machine'),
         h('details', {}, h('summary', {}, 'Credentials'), user, password)),
-      targets.hyperVError ? h('p', { class: 'hint' }, `Hyper-V: ${targets.hyperVError}`) : null,
+      !status.unavailable && targets.hyperVError ? h('p', { class: 'hint' }, `Hyper-V: ${targets.hyperVError}`) : null,
       machineOut),
     h('section', { class: 'card' },
       h('h2', {}, '2. Documents'),
