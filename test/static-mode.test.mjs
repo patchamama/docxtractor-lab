@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { UNAVAILABLE_MESSAGE, classify, createApi, isStaticMode, unavailableMessage } from '../public/static-mode.js';
+import { ENDPOINTS, UNAVAILABLE_MESSAGE, classify, createApi, isStaticMode, probeEndpoints, statusKind, statusText, unavailableMessage } from '../public/static-mode.js';
 
 // The endpoints the frontend calls today (public/*.js). Every one of them must be either done in the browser or
 // refused with a reason that names what it needs; none may fall through to a silent proxy.
@@ -234,4 +234,60 @@ test('S2: the static build ships the sample invoices so the page can send them',
     assert.match(entry.file, /^case-\d_.*\.pdf$/);
     assert.ok(existsSync(join(site, 'samples', entry.file)), `${entry.file} is missing from the static build`);
   }
+});
+
+
+const answers = (payload) => async () => ({ ok: true, status: 200, text: async () => JSON.stringify(payload) });
+
+test('S3: the probe tells an answering Indexserver and Textreader apart from each failure', async () => {
+  const both = await probeEndpoints(settings, answers({ result: { languages: ['German', 'English', 'Spanish'] } }));
+  assert.equal(both.ix.state, 'ok');
+  assert.equal(both.textreader.state, 'ok');
+  assert.equal(both.textreader.detail, '3 OCR languages');
+
+  // The host, the credentials and the REST path are fine: the OCR operation is what failed.
+  const failed = await probeEndpoints(settings, answers({ exception: { message: 'The Textreader is not available' } }));
+  assert.equal(failed.ix.state, 'ok');
+  assert.equal(failed.textreader.state, 'failed');
+  assert.match(failed.textreader.detail, /Textreader is not available/);
+
+  // Nothing answered at all: no host, no CORS, no path.
+  const down = await probeEndpoints(settings, async () => { throw new TypeError('Failed to fetch'); });
+  assert.equal(down.ix.state, 'unreachable');
+  assert.match(down.ix.detail, /Failed to fetch/);
+  assert.equal(down.textreader.state, 'unknown');
+
+  // Without the settings nothing is requested at all.
+  let touched = 0;
+  const none = await probeEndpoints({}, async () => { touched += 1; });
+  assert.equal(none.ix.state, 'unconfigured');
+  assert.equal(none.textreader.state, 'unconfigured');
+  assert.equal(touched, 0);
+
+  // The document manager and the streams are URLs the Indexserver hands out for each job, never probed.
+  for (const verdict of [both, failed, down]) {
+    assert.equal(verdict.upload.state, 'derived');
+    assert.equal(verdict.stream.state, 'derived');
+  }
+});
+
+test('S1/S2: only the Indexserver URL is typed, and every endpoint says what it is for', () => {
+  assert.deepEqual(ENDPOINTS.map((e) => e.id), ['ix', 'textreader', 'upload', 'stream']);
+  const ix = ENDPOINTS.find((e) => e.id === 'ix');
+  assert.equal(ix.setting, 'ixUrl');
+  for (const operation of ['processOcr', 'checkoutSord', 'createDoc', 'checkinDocEnd', 'checkinSord', 'checkinMap', 'findFirstSords']) {
+    assert.match(ix.used, new RegExp(operation), `the Indexserver row must name ${operation}`);
+  }
+  assert.ok(ENDPOINTS.filter((e) => e.id !== 'ix').every((e) => !e.setting), 'only the Indexserver URL can be typed');
+  assert.match(ENDPOINTS.find((e) => e.id === 'textreader').label, /through the Indexserver/);
+});
+
+test('S3: every endpoint state reads as a sentence, with its reason', () => {
+  assert.equal(statusText({ state: 'ok', ms: 12 }), 'answers in 12 ms');
+  assert.equal(statusText({ state: 'ok', detail: '47 OCR languages' }), 'answers (47 OCR languages)');
+  assert.match(statusText({ state: 'failed', detail: 'boom' }), /the Indexserver answers, this one failed: boom/);
+  assert.match(statusText({ state: 'unreachable', detail: 'Failed to fetch' }), /no answer: Failed to fetch/);
+  assert.equal(statusText({ state: 'unconfigured' }), 'not configured');
+  assert.equal(statusText(), 'not checked yet');
+  assert.deepEqual([statusKind({ state: 'ok' }), statusKind({ state: 'failed' }), statusKind({ state: 'unreachable' }), statusKind({ state: 'derived' })], ['ok', 'warn', 'bad', 'hint']);
 });

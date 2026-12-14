@@ -11,7 +11,7 @@ import { ocrOverlay } from './ocrview.js';
 import { pdfPageToPng } from './pdfimage.js';
 import { openPreviewModal } from './previewmodal.js';
 import { CURL_EXAMPLE } from './textreader-curl.js';
-import { availabilitySummary, createApi, directConnectionCard, isStaticMode, staticVersion, unavailableMessage } from './static-mode.js';
+import { availabilitySummary, createApi, directConnectionCard, isStaticMode, probeEndpoints, readSettings, staticVersion, statusKind, statusText, unavailableMessage } from './static-mode.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
 function h(tag, props = {}, ...children) {
@@ -150,7 +150,7 @@ function staticOverview(view) {
     'Textreader: send a file or a sample invoice (archived in ELO, full text and preview waited for), OCR with character positions, and the OCR language list.',
     'ELO / DATEV: send a PDF or TIFF through the IX importer, list objects by mask and read one object by id.',
   ];
-  view.append(directConnectionCard(h),
+  view.append(directConnectionCard(h, { onSaved: () => { staticVerdict = null; refreshHealth(); } }),
     card('What works in this build',
       h('p', { class: 'hint' }, 'This page runs in your browser and talks straight to the ELO Indexserver: no backend, no files on disk.'),
       h('ul', {}, whatWorks.map((text) => h('li', {}, text)))),
@@ -1238,11 +1238,26 @@ const engineState = (name, engine, states) => {
   return h('span', { class: `engine ${kind}`, title: engine.where ? `Looked on ${engine.where}` : '' }, `● ${name}: ${text}`);
 };
 
+// The static build has no server to ask about its engines: it asks the endpoints it uses.
+let staticVerdict = null;
+let staticVerdictAt = 0;
+
+async function staticHealth(box) {
+  if (!staticVerdict || Date.now() - staticVerdictAt > 60_000) {
+    staticVerdict = await probeEndpoints(readSettings());
+    staticVerdictAt = Date.now();
+  }
+  box.replaceChildren(
+    h('span', { class: statusKind(staticVerdict.ix) }, `● Indexserver: ${statusText(staticVerdict.ix)}`),
+    h('span', { class: 'hint' }, ' · '),
+    h('span', { class: statusKind(staticVerdict.textreader) }, `● Textreader: ${statusText(staticVerdict.textreader)}`));
+}
+
 async function refreshHealth() {
   const box = document.getElementById('health');
   if (STATIC_BUILD) {
-    box.replaceChildren(h('span', { class: 'hint' }, 'Static build: the browser talks straight to the ELO Indexserver'));
     staticVersion().then((version) => { if (version) document.getElementById('version').textContent = `v${version}`; });
+    await staticHealth(box).catch((error) => box.replaceChildren(h('span', { class: 'bad' }, `● ${error.message}`)));
     return;
   }
   try {

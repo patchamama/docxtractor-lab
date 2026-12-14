@@ -10,7 +10,7 @@ test('every page module parses', async () => {
   for (const name of files) {
     // Importing runs the module; those that only declare functions are safe, the others need the page.
     const source = fs.readFileSync(new URL(name, folder), 'utf8');
-    assert.doesNotThrow(() => new Function(source.replace(/^\s*import .*$/gm, '').replace(/\bexport\s+(async\s+)?(function|const|let)/g, '$1$2').replace(/^\s*export \{.*$/gm, '')), name);
+    assert.doesNotThrow(() => new Function(source.replace(/^\s*import .*$/gm, '').replace(/\bexport\s+(async\s+)?(function|const|let|class)/g, '$1$2').replace(/^\s*export \{.*$/gm, '')), name);
   }
 });
 

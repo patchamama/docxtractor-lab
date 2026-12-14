@@ -115,6 +115,100 @@ const toBase64 = (text) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The Indexserver answered, but the operation did not: a different problem from a host that cannot be reached.
+export class IxError extends Error {
+  constructor(operation, status, detail) {
+    super(`ELO ${operation} failed (HTTP ${status}): ${detail}`);
+    this.name = 'IxError';
+    this.operation = operation;
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+// Every endpoint this page calls. Only the Indexserver URL is typed by the user: the document manager and the streams
+// are URLs the Indexserver hands out for each job, and the Textreader has no usable HTTP API of its own (see README FAQ),
+// so it is reached through the Indexserver too.
+export const ENDPOINTS = [
+  {
+    id: 'ix',
+    label: 'ELO Indexserver (REST)',
+    setting: 'ixUrl',
+    used: 'Every operation: processOcr, checkoutDoc, checkoutSord, createDoc, checkinDocBegin, checkinDocEnd, createSord, checkinSord, checkinMap, findFirstSords',
+  },
+  {
+    id: 'textreader',
+    label: 'Textreader (through the Indexserver)',
+    used: 'processOcr: OCR with positions, OCR languages, and the full text and preview the Indexserver waits for',
+  },
+  {
+    id: 'upload',
+    label: 'ELO document manager (upload)',
+    used: 'The URL checkinDocBegin returns; the file bytes are posted there',
+  },
+  {
+    id: 'stream',
+    label: 'ELO streams (text, preview, positions)',
+    used: 'The URLs checkoutDoc and processOcr return, on the Indexserver host',
+  },
+];
+
+const DERIVED = { state: 'derived', detail: 'derived from the Indexserver URL' };
+
+// Reads the state of every endpoint with one cheap, read-only call: the OCR language list proves both the Indexserver
+// (it answered) and the Textreader (it produced the list).
+export async function probeEndpoints(settings, fetchImpl = (...args) => fetch(...args)) {
+  const at = new Date().toISOString();
+  let ix;
+  try {
+    ix = createIx(settings, fetchImpl);
+  } catch (error) {
+    const verdict = { state: 'unconfigured', detail: error.message };
+    return { at, ix: verdict, textreader: verdict, upload: DERIVED, stream: DERIVED };
+  }
+  const started = Date.now();
+  try {
+    const languages = await ix.call('processOcr', { ocrInfo: { queryLanguages: {} } });
+    const ms = Date.now() - started;
+    const count = Array.isArray(languages?.languages) ? languages.languages.length : null;
+    return {
+      at,
+      ix: { state: 'ok', ms },
+      textreader: { state: 'ok', ms, detail: count === null ? 'processOcr answered' : `${count} OCR languages` },
+      upload: DERIVED,
+      stream: DERIVED,
+    };
+  } catch (error) {
+    const ms = Date.now() - started;
+    if (error instanceof IxError) {
+      // The host, the credentials and the REST path are fine; the OCR operation is what failed.
+      return { at, ix: { state: 'ok', ms }, textreader: { state: 'failed', detail: error.detail || error.message }, upload: DERIVED, stream: DERIVED };
+    }
+    return { at, ix: { state: 'unreachable', detail: error.message }, textreader: { state: 'unknown', detail: 'the Indexserver did not answer' }, upload: DERIVED, stream: DERIVED };
+  }
+}
+
+// One short line per endpoint state, shared by the header and the panel.
+export function statusText(verdict) {
+  if (!verdict) return 'not checked yet';
+  switch (verdict.state) {
+    case 'ok': return verdict.detail ? `answers (${verdict.detail})` : `answers${verdict.ms !== undefined ? ` in ${verdict.ms} ms` : ''}`;
+    case 'failed': return `the Indexserver answers, this one failed: ${verdict.detail}`;
+    case 'unreachable': return `no answer: ${verdict.detail}`;
+    case 'unconfigured': return 'not configured';
+    case 'derived': return 'derived from the Indexserver URL';
+    default: return 'unknown';
+  }
+}
+
+export function statusKind(verdict) {
+  if (!verdict) return 'hint';
+  if (verdict.state === 'ok') return 'ok';
+  if (verdict.state === 'failed') return 'warn';
+  if (verdict.state === 'unreachable') return 'bad';
+  return 'hint';
+}
+
 // The issued URL comes from the server: a path such as "//other-host/x" must not move the credentials.
 function onConfiguredHost(issuedUrl, base) {
   const issued = String(issuedUrl);
@@ -150,7 +244,7 @@ export function createIx(settings, fetchImpl = (...args) => fetch(...args)) {
     if (!response.ok || !json || json.exception) {
       // Session tickets must never reach the page: they are redacted like the server does.
       const detail = String(json?.exception?.message ?? json?.exception ?? text).replace(/(ticket\s*[:=]\s*)[^\]\s&"',;<]+/gi, '$1***').slice(0, 300);
-      throw new Error(`ELO ${operation} failed (HTTP ${response.status}): ${detail}`);
+      throw new IxError(operation, response.status, detail);
     }
     return json.result;
   }
@@ -351,35 +445,54 @@ export function createApi({ static: isStatic = isStaticMode(), fetchImpl = (...a
   };
 }
 
-// The card that stands in for the connection wizard in the static build.
+// The card that stands in for the connection wizard in the static build: the URL, the credentials and the state of
+// every endpoint this page calls.
 export function directConnectionCard(h, { onSaved } = {}) {
   const stored = readSettings();
   const ixUrl = h('input', { type: 'url', placeholder: 'http://elo:9090/repository/ix', value: stored.ixUrl ?? '' });
   const user = h('input', { value: stored.user ?? '', autocomplete: 'username' });
   const password = h('input', { type: 'password', value: stored.password ?? '', autocomplete: 'current-password' });
   const out = h('p', { class: 'hint' }, 'The password is kept in this browser only (localStorage) and sent to the Indexserver with every request, never to this page.');
+  const verdicts = new Map();
+  const rows = h('tbody');
+  const paint = () => rows.replaceChildren(...ENDPOINTS.map((endpoint) => {
+    const verdict = verdicts.get(endpoint.id);
+    const url = endpoint.setting ? (ixUrl.value.trim() || 'not set') : 'returned by the Indexserver';
+    return h('tr', {},
+      h('td', {}, endpoint.label),
+      h('td', {}, h('code', {}, url)),
+      h('td', { class: 'hint' }, endpoint.used),
+      h('td', { class: statusKind(verdict) }, `● ${statusText(verdict)}`));
+  }));
+  const current = () => ({ ixUrl: ixUrl.value.trim(), user: user.value, password: password.value, parentId: stored.parentId });
   const save = () => {
-    saveSettings({ ixUrl: ixUrl.value.trim(), user: user.value, password: password.value });
-    out.replaceChildren('Saved. ', 'Only the options listed below work in this build.');
+    saveSettings(current());
+    out.replaceChildren('Saved. This build calls only the endpoints listed below.');
+    paint();
     onSaved?.();
   };
-  const test = async () => {
-    saveSettings({ ixUrl: ixUrl.value.trim(), user: user.value, password: password.value });
-    out.replaceChildren('Testing the Indexserver...');
-    try {
-      const languages = await createIx(readSettings()).call('processOcr', { ocrInfo: { queryLanguages: {} } });
-      const count = Array.isArray(languages?.languages) ? ` (${languages.languages.length} OCR languages)` : '';
-      out.replaceChildren(`The Indexserver answered${count}. OCR with positions is ready.`);
-    } catch (error) {
-      out.replaceChildren(`The Indexserver did not answer: ${error.message}`);
-    }
+  const check = async () => {
+    saveSettings(current());
+    out.replaceChildren('Checking every endpoint...');
+    const verdict = await probeEndpoints(readSettings());
+    for (const endpoint of ENDPOINTS) verdicts.set(endpoint.id, verdict[endpoint.id]);
+    paint();
+    const both = verdict.ix.state === 'ok' && verdict.textreader.state === 'ok';
+    out.replaceChildren(both ? 'The Indexserver and the Textreader answer.' : 'Check finished: the table says what each endpoint answered, with the reason.');
+    onSaved?.();
   };
+  paint();
   return h('section', { class: 'card' },
     h('h2', {}, 'Direct connection (static build)'),
-    h('p', { class: 'hint' }, 'This page has no backend behind it. It talks straight to the ELO Indexserver, so the browser must be able to reach it and the Indexserver must allow this origin (CORS).'),
+    h('p', { class: 'hint' }, 'This page has no backend behind it. It talks straight to the ELO Indexserver, so the browser must reach it and the Indexserver must allow this origin (CORS).'),
     h('div', { class: 'row' }, h('label', {}, 'Indexserver URL', ixUrl), h('label', {}, 'User', user), h('label', {}, 'Password', password),
-      h('button', { class: 'primary', onclick: save }, 'Save'), h('button', { onclick: test }, 'Test')),
-    out);
+      h('button', { class: 'primary', onclick: save }, 'Save'), h('button', { onclick: check }, 'Check endpoints')),
+    out,
+    h('h3', {}, 'Endpoints this page calls'),
+    h('div', { class: 'scroll' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Endpoint'), h('th', {}, 'URL'), h('th', {}, 'Used for'), h('th', {}, 'Status'))),
+      rows)),
+    h('p', { class: 'hint' }, 'The Textreader has no usable HTTP API of its own (tested: every path answers 404), so the Indexserver drives it. That is why the Indexserver URL is the only one typed here and the other three are derived from it.'));
 }
 
 // What this build can and cannot do, in one place, for the pages that need to say it up front.

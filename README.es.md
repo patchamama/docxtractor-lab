@@ -181,6 +181,21 @@ Todo lo demás lo dice donde estarían sus controles: *Not available in this bui
 
 Dos condiciones para las llamadas directas: el navegador tiene que llegar al Indexserver y el Indexserver tiene que permitir este origen (CORS). Un laboratorio detrás de la red del servidor, o sin CORS, rechaza la llamada y la página muestra qué respondió el Indexserver.
 
+### Endpoints que llama el build estático
+
+La tarjeta *Direct connection* lista cada endpoint que usa la página, con su URL, para qué sirve y su estado:
+
+| Endpoint | URL | Cómo se detecta |
+|---|---|---|
+| ELO Indexserver (REST) | se escribe ahí: `http://host:9090/ix-Repository` | `processOcr {queryLanguages:{}}` |
+| Textreader | a través del Indexserver | la misma llamada: es el Indexserver el que maneja al Textreader |
+| Document manager (subida) | la URL que devuelve `checkinDocBegin` | derivada de la URL del Indexserver |
+| Streams (texto, preview, posiciones) | las URL que devuelven `checkoutDoc` y `processOcr` | derivadas de la URL del Indexserver |
+
+**Check endpoints** informa cuatro estados: *not configured*, *no answer* (red o CORS, con el mensaje del navegador), *the Indexserver answers, this one failed* (la operación de OCR o los permisos, con el mensaje del Indexserver) y *answers* (con la latencia y la cantidad de idiomas de OCR). El encabezado de la página muestra los mismos dos veredictos en corto.
+
+Solo se puede escribir la URL del Indexserver, porque es el único endpoint al que habla esta página: el Textreader no tiene una API HTTP usable propia (ver el FAQ) y las otras dos URL las entrega el Indexserver para cada trabajo.
+
 ## La app, pestaña por pestaña
 
 La interfaz está en inglés. La cabecera muestra siempre el destino elegido y si `CoordinatorKernel` está en ejecución.

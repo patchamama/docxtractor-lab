@@ -199,6 +199,21 @@ Everything else says so where its controls would be: *Not available in this buil
 
 Two conditions for the direct calls: the browser must reach the Indexserver, and the Indexserver must allow this origin (CORS). A lab behind the server's network, or without CORS, refuses the call and the page reports what the Indexserver answered.
 
+### Endpoints the static build calls
+
+The *Direct connection* card lists every endpoint the page uses, with its URL, what it is for and its status:
+
+| Endpoint | URL | How it is detected |
+|---|---|---|
+| ELO Indexserver (REST) | typed there: `http://host:9090/ix-Repository` | `processOcr {queryLanguages:{}}` |
+| Textreader | through the Indexserver | the same call: the Indexserver is what drives the Textreader |
+| Document manager (upload) | the URL `checkinDocBegin` returns | derived from the Indexserver URL |
+| Streams (text, preview, positions) | the URLs `checkoutDoc` and `processOcr` return | derived from the Indexserver URL |
+
+**Check endpoints** reports four states: *not configured*, *no answer* (network or CORS, with the browser's message), *the Indexserver answers, this one failed* (the OCR operation or permissions, with the Indexserver's message), and *answers* (with the latency and the OCR language count). The header of the page shows the same two verdicts in short form.
+
+Only the Indexserver URL can be typed, because it is the only endpoint this page talks to: the Textreader has no usable HTTP API of its own (see the FAQ) and the other two URLs are handed out by the Indexserver for each job.
+
 ## The app, tab by tab
 
 The user interface is in English. The header always shows the selected target and whether `CoordinatorKernel` is running.
