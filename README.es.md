@@ -177,11 +177,17 @@ Ese build **no tiene backend ni disco**. La página corre en el navegador y habl
 | ELO / DATEV: enviar un PDF o TIFF por el IX importer, listar objetos por máscara y leer un objeto por id | El canal de carpeta de intercambio y el tour guiado |
 | Workflows: el escaneo de solo lectura del repositorio (formularios, plantillas de workflow, botones de ribbon) | El Watcher: vigila una carpeta de la máquina local |
 | Documentation: la guía y los diagramas de workflow, que viajan como markdown con el build | La exportación a Word/HTML/Markdown y las facturas de referencia pintadas |
+| Exchange folder: la request Standard XML Import (stack id, nombres de archivo, `import.xml`) armada en la página | Escribir ese stack en la carpeta de intercambio, vigilarlo y leer sus logs |
+| Database: abre el cliente SQL web que configures (CloudBeaver, Adminer, ...) | Leer las tablas acá: un navegador no tiene sockets TCP y ni SQL Server ni PostgreSQL hablan HTTP |
 |  | Las cinco facturas de referencia pintadas (`/api/ocr/samples`) y la exportación a Word/HTML/Markdown |
 
 Todo lo demás lo dice donde estarían sus controles: *Not available in this build: it requires a backend or disk access (motivo)*.
 
 Dos condiciones para las llamadas directas: el navegador tiene que llegar al Indexserver y el Indexserver tiene que permitir este origen (CORS). Un laboratorio detrás de la red del servidor, o sin CORS, rechaza la llamada y la página muestra qué respondió el Indexserver.
+
+### La versión del encabezado
+
+Se deriva de git, nunca se escribe a mano: el tag más cercano nombra el release, los commits que le siguen agregan `+N` y el id del commit va en el tooltip (`git describe --tags --always`). Tageá el release antes del push que despliega y el encabezado muestra la versión limpia; no hay que editar ningún archivo y no se puede quedar vieja. `npm run build:static` escribe el mismo registro en `version.json`.
 
 ### Endpoints que llama el build estático
 

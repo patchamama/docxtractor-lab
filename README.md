@@ -195,11 +195,17 @@ That build has **no backend and no disk**. The page runs in the browser and talk
 | ELO / DATEV: send a PDF or TIFF through the IX importer, list objects by mask, read one object by id | The exchange-folder channel and the guided tour |
 | Workflows: the read-only scan of the repository (storage forms, workflow templates, ribbon buttons) | The Watcher: it watches a folder on the local machine |
 | Documentation: the guide and the workflow diagrams, shipped as markdown with the build | The Word/HTML/Markdown export and the painted reference invoices |
+| Exchange folder: the Standard XML Import request (stack id, file names, `import.xml`) built in the page | Writing that stack into the exchange folder, watching it and reading its logs |
+| Database: opens the web SQL client you configure (CloudBeaver, Adminer, ...) | Reading the tables here: a browser has no TCP sockets, and neither SQL Server nor PostgreSQL speaks HTTP |
 |  | The five painted reference invoices (`/api/ocr/samples`) and the Word/HTML/Markdown export |
 
 Everything else says so where its controls would be: *Not available in this build: it requires a backend or disk access (reason)*.
 
 Two conditions for the direct calls: the browser must reach the Indexserver, and the Indexserver must allow this origin (CORS). A lab behind the server's network, or without CORS, refuses the call and the page reports what the Indexserver answered.
+
+### The version in the header
+
+It is derived from git, never typed: the nearest tag names the release, the commits after it add `+N`, and the commit id goes in the tooltip (`git describe --tags --always`). Tag the release before the push that deploys it and the header shows the clean version; no file has to be edited and nothing can go stale. `npm run build:static` writes the same record to `version.json`.
 
 ### Endpoints the static build calls
 

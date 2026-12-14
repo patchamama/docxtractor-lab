@@ -3,6 +3,7 @@
 //   node scripts/build-static.mjs [output-directory]
 import { cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
+import { readVersionInfo } from '../lib/version.mjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,7 +25,7 @@ for (const [from, to] of VENDOR) await cp(join(ROOT, from), join(OUT, to));
 await cp(join(ROOT, 'docs'), join(OUT, 'docs'), { recursive: true });
 // The repository scan runs in the browser: the same modules the server uses, and only those (no server code).
 await mkdir(join(OUT, 'lib'), { recursive: true });
-for (const file of ['elo.mjs', 'discovery.mjs', 'workflow-docs.mjs']) await cp(join(ROOT, 'lib', file), join(OUT, 'lib', file));
+for (const file of ['elo.mjs', 'discovery.mjs', 'workflow-docs.mjs', 'stack.mjs']) await cp(join(ROOT, 'lib', file), join(OUT, 'lib', file));
 
 // The sample invoices are repository files, so the static page can send them to the Textreader.
 const sampleFiles = (await readdir(join(ROOT, 'samples'))).filter((f) => f.endsWith('.pdf')).sort();
@@ -35,7 +36,8 @@ await writeFile(join(OUT, 'samples', 'index.json'), `${JSON.stringify(sampleFile
 // Pages must not run the files through Jekyll (it would drop paths such as vendor/).
 await writeFile(join(OUT, '.nojekyll'), '');
 
-const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-// There is no /api/config here, so the version travels with the page.
-await writeFile(join(OUT, 'version.json'), `${JSON.stringify({ version })}\n`);
-console.log(`Static build for v${version} in ${OUT}: public/ copied, ${VENDOR.length} vendor files, ${sampleFiles.length} sample invoices, .nojekyll written.`);
+// There is no /api/config here, so the version travels with the page. It is derived from git: the tag names the
+// release, the commits after it add "+N", and the commit id says exactly what is deployed.
+const info = readVersionInfo(ROOT);
+await writeFile(join(OUT, 'version.json'), `${JSON.stringify({ version: info.version, base: info.base, commit: info.commit, builtAt: new Date().toISOString() })}\n`);
+console.log(`Static build for v${info.version} (${info.commit}) in ${OUT}: public/ copied, ${VENDOR.length} vendor files, ${sampleFiles.length} sample invoices, .nojekyll written.`);

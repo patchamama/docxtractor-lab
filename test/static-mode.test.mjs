@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENDPOINTS, UNAVAILABLE_MESSAGE, classify, createApi, isStaticMode, probeEndpoints, statusKind, statusText, unavailableMessage } from '../public/static-mode.js';
+import { labelFromDescribe, readVersionInfo } from '../lib/version.mjs';
 
 // The endpoints the frontend calls today (public/*.js). Every one of them must be either done in the browser or
 // refused with a reason that names what it needs; none may fall through to a silent proxy.
@@ -323,4 +324,46 @@ test('S1: the Workflows tab scans the repository from the browser with the same 
   assert.equal(scan.workflows[0].name, 'Invoice workflow');
   assert.deepEqual(scan.workflows[0].dxNodes.map((n) => n.role), ['OCR']);
   assert.ok(scan.workflows[0].diagram.length > 0, 'the diagram must be built in the browser');
+});
+
+test('S1: the Exchange stack request (id, file names, import.xml) is built in the browser', async () => {
+  let touched = 0;
+  const api = createApi({ static: true, fetchImpl: async () => { touched += 1; throw new Error('no request expected'); }, settings: () => settings });
+  const { stacks } = await api('/api/preview', {
+    files: [{ name: 'a.pdf', base64: 'AAAA' }, { name: 'b.png', base64: 'BBBB' }],
+    mode: 'one-per-file', subsystem: 'Invoice', category: 'Invoice', priority: '3',
+  });
+  assert.equal(stacks.length, 2);
+  assert.match(stacks[0].stackId, /^LAB_\d{8}T\d{6}_0$|^LAB_\d{14,17}_0$/);
+  // The bytes stay in the page: only the names travel in the answer.
+  assert.deepEqual(stacks[0].files, [{ name: '0000.pdf', originalName: 'a.pdf' }]);
+  assert.match(stacks[0].importXml, /<STACK Category="Invoice" LocationType="File" Priority="3" StackID="LAB_/);
+  assert.match(stacks[0].importXml, /LocationID="0000\.pdf"/);
+  const batch = await api('/api/preview', { files: [{ name: 'a.pdf', base64: '' }, { name: 'b.pdf', base64: '' }], mode: 'batch', subsystem: 'Invoice', category: 'Rechnung' });
+  assert.equal(batch.stacks.length, 1);
+  assert.deepEqual(batch.stacks[0].files.map((f) => f.name), ['0000.pdf', '0001.pdf']);
+  assert.equal(touched, 0, 'building the request must not touch the network');
+});
+
+test('S1: the SQL endpoints explain that a browser cannot open a SQL connection', () => {
+  assert.equal(classify('/api/preview').kind, 'direct');
+  assert.match(classify('/api/db').reason, /Transact-SQL/);
+  assert.match(classify('/api/learn/list').reason, /SQL Server/);
+  assert.match(classify('/api/learn/backups').reason, /server disk/);
+});
+
+test('S1: the version shown is derived from git, so it is never stale', () => {
+  assert.deepEqual(labelFromDescribe('v0.9.0', '9.9.9'), { version: '0.9.0', base: '0.9.0', commitsAhead: 0, commit: '' });
+  assert.deepEqual(labelFromDescribe('v0.9.0-3-g19a418c', '9.9.9'), { version: '0.9.0+3', base: '0.9.0', commitsAhead: 3, commit: '19a418c' });
+  // A checkout with no tag, and a directory with no git at all, both fall back to package.json.
+  assert.equal(labelFromDescribe('19a418c', '1.2.3').version, '1.2.3');
+  assert.equal(labelFromDescribe('', '1.2.3').version, '1.2.3');
+
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const site = join(mkdtempSync(join(tmpdir(), 'dx-version-')), 'site');
+  execFileSync(process.execPath, [join(root, 'scripts', 'build-static.mjs'), site], { cwd: root, stdio: 'pipe' });
+  const written = JSON.parse(readFileSync(join(site, 'version.json'), 'utf8'));
+  assert.equal(written.version, readVersionInfo(root).version, 'the build must write the version it derived');
+  assert.match(written.version, /^\d+\.\d+\.\d+(\+\d+)?$/);
+  assert.ok(written.builtAt, 'the build records when it ran');
 });

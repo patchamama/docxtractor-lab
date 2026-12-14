@@ -125,3 +125,35 @@ L2 (evidence): `lib/discovery.mjs` runs five read-only Indexserver operations (`
 L3 (two defects found and fixed while verifying in Chrome): the browser resolved `../lib/discovery.mjs` from `/docxtractor-lab/static-mode.js` to `/lib/discovery.mjs`, outside the site, so the path is now resolved from `import.meta.url` per environment and the build publishes `lib/` next to the page; and `createApi` built the Indexserver client before dispatching, so `/api/doc` demanded credentials it does not need.
 
 L4 (still refused, on purpose): the Word/HTML/Markdown export (`lib/ocr-export.mjs` needs Node to zip), the painted reference invoices (built by `lib/invoice.mjs`, which needs Node), the Watcher (watches a local folder), the SQL Server, the simulator, the logs, licences, learning files and tours (local files), restarts and VM power (local processes).
+
+## Second pass (user: "se puede mejorar mucho más")
+
+Same method, handler by handler. Three verdicts changed and two reasons were wrong.
+
+endpoints called by the frontend: 55  |  direct: 9  |  needs backend: 46
+
+### Done in the browser after this pass
+
+/api/doc
+  /api/elo/integration
+  /api/elo/object
+  /api/elo/queue
+  /api/elo/send
+  /api/ocr
+  /api/ocr/languages
+  /api/ocr/positions
+  /api/preview
+
+### Corrections
+
+| Endpoint | Before | Now | Evidence |
+| --- | --- | --- | --- |
+| `/api/preview` | needs the server disk | **direct** | `lib/stack.mjs` imports nothing and builds the stack id, the file names and `import.xml` in memory (`planStacks`) |
+| `/api/db` | "connects to the SQL Server from the local backend" | refused, reason fixed | `lib/sql.mjs` loads the `mssql` driver: the browser has no TCP sockets and Transact-SQL has no HTTP endpoint. The Database tab opens a web SQL client instead |
+| `/api/learn/*` | "the learning files are on the server disk" | refused, reason fixed | the learning tables live in the SQL Server; only the backups are files on the disk |
+
+### Impossible without a backend, and why
+
+- **SQL Server / PostgreSQL** (`/api/db`, `/api/learn/*`): the browser cannot open a TCP connection or speak TDS/postgres wire protocol. Only a web SQL client (its own HTTP UI) is reachable, which is what the Database tab now offers as a link.
+- **`/api/sim/models` and `/api/sim/extract`**: the calls are plain HTTP to the provider, but `lib/models.mjs` pulls `lib/extract.mjs`, which needs `node:fs` and `node:zlib` to read invoices. The Simulator tab also needs the simulated DocXtractor. Left with the backend on purpose, not by oversight.
+- **`/api/ocr/export`**: a `.docx` is a zip and browsers can deflate (`CompressionStream`), so it is possible, but it means porting `lib/ocr-export.mjs` off `node:zlib` and `Buffer`. Written down as a candidate, not done here.

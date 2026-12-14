@@ -11,7 +11,7 @@ import { ocrOverlay } from './ocrview.js';
 import { pdfPageToPng } from './pdfimage.js';
 import { openPreviewModal } from './previewmodal.js';
 import { CURL_EXAMPLE } from './textreader-curl.js';
-import { availabilitySummary, createApi, directConnectionCard, isStaticMode, probeEndpoints, readSettings, staticVersion, statusKind, statusText, unavailableMessage } from './static-mode.js';
+import { availabilitySummary, createApi, directConnectionCard, isStaticMode, probeEndpoints, readSettings, saveSettings, staticVersion, statusKind, statusText, unavailableMessage } from './static-mode.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
 function h(tag, props = {}, ...children) {
@@ -32,7 +32,6 @@ const api = createApi({ static: STATIC_BUILD });
 
 // Tabs that cannot do anything in the static build: the message replaces the tab instead of a half broken panel.
 const STATIC_UNAVAILABLE = {
-  'Exchange folder': 'the exchange folder is read from the server disk',
   'Test invoices': 'the test invoices are files on the server disk',
   'Viewer': 'the previews are rendered from files on the server disk',
   'Simulator': 'the simulated DocXtractor runs in the local backend',
@@ -40,7 +39,6 @@ const STATIC_UNAVAILABLE = {
   'Compare': 'it compares two runs held by the local backend',
   'Learning': 'the learning files are on the server disk',
   'Guided tour': 'the guided tours are files on the server disk',
-  'Database': 'it connects to the SQL Server from the local backend',
   'License': 'the licence files are on the server disk',
   'Logs': 'the logs are files on the server disk',
 };
@@ -142,6 +140,53 @@ const staticNotice = (what, reason) => [
     h('p', { class: 'hint' }, 'This page has no backend behind it. Run the lab locally (npm start or docker compose up) to use it: the work happens on that machine and on its disk.')),
 ];
 
+// The Exchange channel writes into a folder of the local machine, but the request it builds (the stack id, the file
+// names and import.xml) is computed here: that part is shown, the writing stays local.
+function staticExchangeTab(view) {
+  const files = h('input', { type: 'file', multiple: true, accept: '.pdf,.tif,.tiff,.xml,.jpg,.png' });
+  const mode = select([['one-per-file', 'One stack per file'], ['batch', 'All files in one stack']], 'one-per-file');
+  const subsystem = select(['Invoice', 'Order'], 'Invoice');
+  const category = h('input', { value: 'Invoice', size: 14 });
+  const priority = h('input', { type: 'number', min: '1', max: '9', value: '5', style: 'width:4em' });
+  const out = h('div');
+  const preview = () => busy(out, async () => {
+    const chosen = await readFiles(files);
+    if (!chosen.length) throw new Error('Choose at least one file');
+    const { stacks } = await api('/api/preview', { files: chosen, mode: mode.value, subsystem: subsystem.value, category: category.value, priority: priority.value });
+    out.replaceChildren(
+      h('p', { class: 'ok' }, list(stacks).length === 1 ? '1 stack' : `${list(stacks).length} stacks`),
+      ...list(stacks).map((stack) => card(stack.stackId,
+        table(['File in the stack', 'Original name'], list(stack.files).map((f) => [f.name, f.originalName])),
+        h('h3', {}, 'import.xml'), code(stack.importXml, 'xml'))));
+  }, 'Building the stack request...');
+  view.append(
+    card('Exchange folder (preview only)', h('p', { class: 'hint' }, 'The Standard XML Import request is built in this page: stack id, file names and import.xml. Writing it into the exchange folder, the folder watch and the logs stay with the local backend.')),
+    card('Files', h('div', { class: 'row' }, h('label', {}, 'Files', files), h('label', {}, 'Mode', mode), h('label', {}, 'Subsystem', subsystem), h('label', {}, 'Category', category), h('label', {}, 'Priority', priority),
+      h('button', { class: 'primary', onclick: preview }, 'Preview the stack')), out),
+    ...staticNotice('Writing the stack into the exchange folder', 'the exchange folder is written on the server disk'),
+    ...staticNotice('Following the import and reading its results', 'it watches a folder and reads its files on the local machine'));
+}
+
+// A browser cannot open a SQL connection: it gets a link to the client you already run, and the reason.
+function staticDatabaseTab(view) {
+  const stored = readSettings();
+  const url = h('input', { type: 'url', placeholder: 'https://cloudbeaver.example:8978', value: stored.databaseClientUrl ?? '' });
+  const out = h('p', { class: 'hint' }, 'The URL is kept in this browser, like the Indexserver settings.');
+  const open = () => {
+    const target = url.value.trim();
+    if (!target) { out.replaceChildren(h('span', { class: 'warn' }, 'Enter the URL of your web SQL client first.')); return; }
+    saveSettings({ ...stored, databaseClientUrl: target });
+    window.open(target, '_blank', 'noopener');
+    out.replaceChildren(h('span', { class: 'ok' }, `Opened ${target}`));
+  };
+  view.append(
+    card('Database', h('p', { class: 'hint' }, 'This page cannot open a connection to SQL Server or PostgreSQL: a browser has no TCP sockets, and neither database speaks HTTP. The lab reads the DocXtractor tables through its own backend, with the mssql driver.'))
+    , card('Open your SQL client', h('div', { class: 'row' }, h('label', {}, 'Web client URL', url), h('button', { class: 'primary', onclick: open }, 'Open')), out,
+      h('p', { class: 'hint' }, 'For example the CloudBeaver of the ELO stack installer, which already has the SQL Server connection defined. Any browser-based client works: it is just a link.')),
+    ...staticNotice('Reading the DocXtractor tables here', 'a browser cannot open a Transact-SQL connection: it needs the local backend'),
+    ...staticNotice('The learning tables and their backups', 'the learning tables live in the SQL Server'));
+}
+
 // The static build has no server to configure: the connection is the Indexserver URL typed in this browser.
 function staticOverview(view) {
   const whatWorks = [
@@ -194,6 +239,7 @@ function intake(blocks) {
 const EXCHANGE_STEPS = [['Stack folder', 'files + import.xml'], ['Trigger', 'sf_import_start'], ['Importer', 'sf_import_reading'], ['Analyser', 'OCR and extraction'], ['Result', 'analysis JSON'], ['Export', 'export XML after verification']];
 
 async function exchange(view) {
+  if (STATIC_BUILD) return staticExchangeTab(view);
   const files = h('input', { type: 'file', multiple: true, accept: '.pdf,.tif,.tiff,.xml,.jpg,.png' });
   const subsystem = select(['Invoice', 'Order'], 'Invoice');
   const category = h('input', { value: 'Invoice', size: 14 });
@@ -1074,6 +1120,7 @@ async function compare(view) {
 
 // ---------------------------------------------------------------- Database
 async function database(view) {
+  if (STATIC_BUILD) return staticDatabaseTab(view);
   const config = await api('/api/config');
   const server = h('input', { value: config.dbServer });
   const user = h('input', { value: config.dbUser });
@@ -1253,16 +1300,23 @@ async function staticHealth(box) {
     h('span', { class: statusKind(staticVerdict.textreader) }, `● Textreader: ${statusText(staticVerdict.textreader)}`));
 }
 
+const showVersion = (label, commit) => {
+  const node = document.getElementById('version');
+  if (!label) return;
+  node.textContent = `v${label}`;
+  if (commit) node.title = `commit ${commit}`;
+};
+
 async function refreshHealth() {
   const box = document.getElementById('health');
   if (STATIC_BUILD) {
-    staticVersion().then((version) => { if (version) document.getElementById('version').textContent = `v${version}`; });
+    staticVersion().then((info) => showVersion(info.version, info.commit));
     await staticHealth(box).catch((error) => box.replaceChildren(h('span', { class: 'bad' }, `● ${error.message}`)));
     return;
   }
   try {
     const [config, engines] = await Promise.all([api('/api/config'), api('/api/engines')]);
-    document.getElementById('version').textContent = `v${config.version}`;
+    showVersion(config.version, config.versionCommit);
     box.replaceChildren(h('span', {}, `Target: ${config.target.name ?? 'local machine'}`),
       engineState('DocXtractor (native)', engines.native, NATIVE_STATES),
       engineState('Simulator', engines.simulator, SIMULATOR_STATES));

@@ -7,10 +7,12 @@ import { isEmptyBox, parseCharPositions, wordsFromChars } from './ocr-parse.mjs'
 // uses. Its path is resolved from this file: on the server it lives in ../lib, and the static build publishes it under
 // lib/ next to the page (GitHub Pages serves the site from /docxtractor-lab/, where ".." would leave the site). It is
 // loaded when the Workflows tab is used, so the rest of the page never waits for it.
-let discoveryModule = null;
-const loadDiscovery = () => {
-  discoveryModule ??= import(new URL(typeof document === 'undefined' ? '../lib/discovery.mjs' : 'lib/discovery.mjs', import.meta.url).href);
-  return discoveryModule;
+const moduleCache = new Map();
+const loadLib = (name) => {
+  if (!moduleCache.has(name)) {
+    moduleCache.set(name, import(new URL(typeof document === 'undefined' ? `../lib/${name}` : `lib/${name}`, import.meta.url).href));
+  }
+  return moduleCache.get(name);
 };
 
 export const UNAVAILABLE_MESSAGE = 'Not available in this build: it requires a backend or disk access';
@@ -42,7 +44,6 @@ const NEEDS = {
   '/api/captures': 'the captures are files on the server disk',
   '/api/samples': 'the XML and ZUGFeRD variants are built by the local backend (the PDFs ship with this build)',
   '/api/generate': 'the generated files are written to the server disk',
-  '/api/preview': 'the preview is rendered from files on the server disk',
   '/api/open-folder': 'it opens a folder on the server disk',
   '/api/logs': 'the logs are files on the server disk',
   '/api/logs/related': 'the logs are files on the server disk',
@@ -50,15 +51,15 @@ const NEEDS = {
   '/api/license/inspect': 'the licence files are on the server disk',
   '/api/license/install': 'it writes the licence to the server disk',
   '/api/restart': 'it restarts a local process',
-  '/api/db': 'it connects to the SQL Server from the local backend',
-  '/api/learn/options': 'the learning files are on the server disk',
-  '/api/learn/backups': 'the learning backups are on the server disk',
-  '/api/learn/invoice': 'the learning invoices are on the server disk',
-  '/api/learn/list': 'the learning files are on the server disk',
-  '/api/learn/state': 'the learning files are on the server disk',
-  '/api/learn/teach': 'it writes the learning files to the server disk',
-  '/api/learn/forget': 'it deletes learning files on the server disk',
-  '/api/learn/restore': 'it restores learning files on the server disk',
+  '/api/db': 'a browser cannot open a Transact-SQL connection: it needs the local backend',
+  '/api/learn/options': 'the learning tables live in the SQL Server',
+  '/api/learn/backups': 'the learning backups are files on the server disk, next to the SQL tables',
+  '/api/learn/invoice': 'the learning invoice is built by the local backend',
+  '/api/learn/list': 'the learning tables live in the SQL Server',
+  '/api/learn/state': 'the learning tables live in the SQL Server',
+  '/api/learn/teach': 'it writes the learning tables in the SQL Server',
+  '/api/learn/forget': 'it deletes learning tables in the SQL Server',
+  '/api/learn/restore': 'it restores learning tables in the SQL Server',
   '/api/ocr/samples': 'the painted reference invoices are built by the local backend (the PDFs ship with this build)',
   '/api/ocr/export': 'Word, HTML and Markdown are built by the local backend',
   '/api/ocr/direct': 'the ABBYY engine is started as a local process',
@@ -97,7 +98,7 @@ export function classify(path) {
 export async function staticVersion(fetchImpl = (...args) => fetch(...args)) {
   try {
     const response = await fetchImpl('version.json');
-    return response.ok ? String((await response.json()).version ?? '') : '';
+    return response.ok ? await response.json() : {};
   } catch {
     return '';
   }
@@ -438,7 +439,12 @@ async function readDoc(path, fetchImpl = (...args) => fetch(...args)) {
 // The Indexserver client is built only when a handler needs it: reading the shipped documents needs no credentials.
 const DIRECT = {
   '/api/doc': (path, body, getIx, fetchImpl) => readDoc(path, fetchImpl),
-  '/api/elo/integration': async (path, body, getIx) => (await loadDiscovery()).discoverIntegration(getIx()),
+  '/api/elo/integration': async (path, body, getIx) => (await loadLib('discovery.mjs')).discoverIntegration(getIx()),
+  // Building a Standard XML Import stack (its id, file names and import.xml) is pure computation in lib/stack.mjs.
+  '/api/preview': async (path, body) => {
+    const { planStacks } = await loadLib('stack.mjs');
+    return { stacks: planStacks(body?.files, body ?? {}).map((s) => ({ stackId: s.stackId, importXml: s.importXml, files: s.files.map(({ base64, ...file }) => file) })) };
+  },
   '/api/ocr/positions': (path, body, getIx) => ocrPositions(getIx(), body ?? {}),
   '/api/ocr/languages': (path, body, getIx) => getIx().call('processOcr', { ocrInfo: { queryLanguages: {} } }),
   '/api/ocr': async (path, body, getIx) => { const ix = getIx(); return { ...(await textreaderExtract(ix, body ?? {})), trace: ix.trace }; },
@@ -473,6 +479,7 @@ export function directConnectionCard(h, { onSaved } = {}) {
   const ixUrl = h('input', { type: 'url', placeholder: 'http://elo:9090/repository/ix', value: stored.ixUrl ?? '' });
   const user = h('input', { value: stored.user ?? '', autocomplete: 'username' });
   const password = h('input', { type: 'password', value: stored.password ?? '', autocomplete: 'current-password' });
+  const dbClient = h('input', { type: 'url', placeholder: 'https://cloudbeaver.example:8978', value: stored.databaseClientUrl ?? '' });
   const out = h('p', { class: 'hint' }, 'The password is kept in this browser only (localStorage) and sent to the Indexserver with every request, never to this page.');
   const verdicts = new Map();
   const rows = h('tbody');
@@ -485,7 +492,7 @@ export function directConnectionCard(h, { onSaved } = {}) {
       h('td', { class: 'hint' }, endpoint.used),
       h('td', { class: statusKind(verdict) }, `● ${statusText(verdict)}`));
   }));
-  const current = () => ({ ixUrl: ixUrl.value.trim(), user: user.value, password: password.value, parentId: stored.parentId });
+  const current = () => ({ ixUrl: ixUrl.value.trim(), user: user.value, password: password.value, parentId: stored.parentId, databaseClientUrl: dbClient.value.trim() });
   const save = () => {
     saveSettings(current());
     out.replaceChildren('Saved. This build calls only the endpoints listed below.');
@@ -509,6 +516,9 @@ export function directConnectionCard(h, { onSaved } = {}) {
     h('div', { class: 'row' }, h('label', {}, 'Indexserver URL', ixUrl), h('label', {}, 'User', user), h('label', {}, 'Password', password),
       h('button', { class: 'primary', onclick: save }, 'Save'), h('button', { onclick: check }, 'Check endpoints')),
     out,
+    h('div', { class: 'row' }, h('label', {}, 'Database client URL (optional)', dbClient),
+      h('span', { class: 'hint' }, 'A browser cannot open a SQL connection, so the Database tab opens your web client (CloudBeaver, Adminer, ...) from here.')),
+
     h('h3', {}, 'Endpoints this page calls'),
     h('div', { class: 'scroll' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Endpoint'), h('th', {}, 'URL'), h('th', {}, 'Used for'), h('th', {}, 'Status'))),

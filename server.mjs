@@ -28,6 +28,7 @@ import { exportPages } from './lib/ocr-export.mjs';
 import { DIRECT_FORMATS, DIRECT_INPUT, DIRECT_LANGUAGES, engineFormats, finishFiles } from './lib/abbyy-direct.mjs';
 import { convertWithLocalCopy, findLocalEngine } from './lib/abbyy-local.mjs';
 import { invoiceImageLines } from './lib/invoice-image.mjs';
+import { readVersionInfo } from './lib/version.mjs';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const STATIC = {
@@ -58,11 +59,14 @@ const STATIC = {
   '/lib/elo.mjs': ['lib/elo.mjs', 'text/javascript'],
   '/lib/discovery.mjs': ['lib/discovery.mjs', 'text/javascript'],
   '/lib/workflow-docs.mjs': ['lib/workflow-docs.mjs', 'text/javascript'],
+  '/lib/stack.mjs': ['lib/stack.mjs', 'text/javascript'],
   '/vendor/pdf.mjs': ['node_modules/pdfjs-dist/build/pdf.min.mjs', 'text/javascript'],
   '/vendor/pdf.worker.mjs': ['node_modules/pdfjs-dist/build/pdf.worker.min.mjs', 'text/javascript'],
   '/vendor/mermaid.js': ['node_modules/mermaid/dist/mermaid.min.js', 'text/javascript'],
 };
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+// Derived from git, so the header never shows a stale version.
+const VERSION_INFO = readVersionInfo(ROOT);
 const DOC_LANGUAGES = ['en', 'es', 'de'];
 const MAX_BODY = 40 * 1024 * 1024;
 
@@ -307,7 +311,7 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
     'GET /api/config': async () => {
       const sql = config.dbUser ? null : hintOfTarget()?.sql;
       const shown = publicConfig(config);
-      return { ...shown, ...(sql ? { dbServer: sql.server, dbUser: sql.user, dbPasswordSet: Boolean(sql.password) } : {}), target, dxRoot, version: VERSION };
+      return { ...shown, ...(sql ? { dbServer: sql.server, dbUser: sql.user, dbPasswordSet: Boolean(sql.password) } : {}), target, dxRoot, version: VERSION_INFO.version, versionBase: VERSION_INFO.base, versionCommit: VERSION_INFO.commit };
     },
     'GET /api/targets': async () => {
       const found = docker ? await docker.run('discover') : await bridge.run('discover', {}, { type: 'local' })
