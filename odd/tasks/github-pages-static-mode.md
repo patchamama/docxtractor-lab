@@ -22,7 +22,7 @@ S5. The repository publishes a signed-off release that includes the static build
 | T2 | S2 | `public/static-mode.js`: the browser calls `processOcr` (positions), `processOcr` languages and `checkoutSord` on the Indexserver with Basic auth | feat commit |
 | T3 | S3 | Availability map with one reason per endpoint, tab gates and per-feature notices in the Textreader tab | feat commit |
 | T4 | S4 | Local run unchanged: full suite plus a headless Chrome check against the running server | verified |
-| T5 | S5 | README.md and README.es.md sections, version bumped to 0.4.0 | docs commit |
+| T5 | S5 | README.md and README.es.md sections, version bumped to 0.4.0 | feat commit (tests and docs travel with the behavior) |
 
 ## Log
 
