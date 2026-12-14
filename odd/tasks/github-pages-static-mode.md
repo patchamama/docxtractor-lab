@@ -39,3 +39,5 @@ L5 (constraint, told to the human): a direct call only works if the browser can 
 L6 (security note for review): in the static build the Indexserver URL, user and password are stored in that browser's localStorage and sent to the configured host only. Stream downloads are refused when the issued URL points at another origin, the same rule `lib/elo.mjs` applies on the server.
 
 L7 (release): the public release v0.3.1 with notes in Spanish and English was published before this feature, on the existing tag. This feature bumps the version to 0.4.0; publishing its own release stays a human decision.
+
+L8 (delivery shape): the work is 789 authored changed lines in two commits, past the ~400-line slice. Boundary as committed: slice 1 = the whole mechanism (shared parser, static module, wiring, build script, workflow, tests) because a module without its wiring does not produce a deployable site; slice 2 = this tracking document. Delivered by pushing the feature branch to `main`, because the Pages workflow only deploys from `main`.
