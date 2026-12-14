@@ -1,5 +1,7 @@
 # DocXtractor Lab
 
+**Try it online (no install, no backend):** <https://patchamama.github.io/docxtractor-lab/> — the page talks straight to your ELO Indexserver. What runs there and what needs the local backend: [Static build on GitHub Pages](#static-build-on-github-pages).
+
 **English** | [Español](README.es.md) | [Deutsch](README.de.md)
 
 ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A522.5-339933?logo=nodedotjs&logoColor=white)
@@ -188,9 +190,10 @@ That build has **no backend and no disk**. The page runs in the browser and talk
 
 | Works without a backend | Needs one |
 |---|---|
-| OCR with character positions: one `processOcr` call, output format 7, plus the character stream | Archiving a document and waiting for its full text (the local importer does it) |
-| Reading an archived object by id (`checkoutSord`) | The reference invoices, previews, logs, licences, learning files, tours and documentation: files on the server disk |
-| | The simulator, the SQL Server, restarts, VM power and the ABBYY engine: local processes and state |
+| Textreader: send a file or a sample invoice (archived in ELO, full text and preview waited for) | Previews and file reads from the server disk, logs, licences, learning files, tours and documentation |
+| Textreader: OCR with character positions, and the OCR language list | The simulator, the SQL Server, restarts, VM power and the ABBYY engine: local processes and state |
+| ELO / DATEV: send a PDF or TIFF through the IX importer, list objects by mask, read one object by id | The exchange-folder channel and the guided tour |
+|  | The five painted reference invoices (`/api/ocr/samples`) and the Word/HTML/Markdown export |
 
 Everything else says so where its controls would be: *Not available in this build: it requires a backend or disk access (reason)*.
 

@@ -1,7 +1,7 @@
 // Assembles the site that GitHub Pages publishes: everything in public/, plus the vendor files the pages load from
 // node_modules (they are not in the repository). No server code, no runtime data, no secrets.
 //   node scripts/build-static.mjs [output-directory]
-import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,10 +20,16 @@ await rm(OUT, { recursive: true, force: true });
 await mkdir(OUT, { recursive: true });
 await cp(join(ROOT, 'public'), OUT, { recursive: true });
 for (const [from, to] of VENDOR) await cp(join(ROOT, from), join(OUT, to));
+// The sample invoices are repository files, so the static page can send them to the Textreader.
+const sampleFiles = (await readdir(join(ROOT, 'samples'))).filter((f) => f.endsWith('.pdf')).sort();
+await mkdir(join(OUT, 'samples'), { recursive: true });
+for (const file of sampleFiles) await cp(join(ROOT, 'samples', file), join(OUT, 'samples', file));
+await writeFile(join(OUT, 'samples', 'index.json'), `${JSON.stringify(sampleFiles.map((file) => ({ file })), null, 1)}\n`);
+
 // Pages must not run the files through Jekyll (it would drop paths such as vendor/).
 await writeFile(join(OUT, '.nojekyll'), '');
 
 const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 // There is no /api/config here, so the version travels with the page.
 await writeFile(join(OUT, 'version.json'), `${JSON.stringify({ version })}\n`);
-console.log(`Static build for v${version} in ${OUT}: public/ copied, ${VENDOR.length} vendor files, .nojekyll written.`);
+console.log(`Static build for v${version} in ${OUT}: public/ copied, ${VENDOR.length} vendor files, ${sampleFiles.length} sample invoices, .nojekyll written.`);

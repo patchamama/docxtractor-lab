@@ -33,7 +33,6 @@ const api = createApi({ static: STATIC_BUILD });
 // Tabs that cannot do anything in the static build: the message replaces the tab instead of a half broken panel.
 const STATIC_UNAVAILABLE = {
   'Exchange folder': 'the exchange folder is read from the server disk',
-  'ELO / DATEV': 'the ELO importer runs in the local backend',
   'Test invoices': 'the test invoices are files on the server disk',
   'Viewer': 'the previews are rendered from files on the server disk',
   'Simulator': 'the simulated DocXtractor runs in the local backend',
@@ -148,8 +147,8 @@ const staticNotice = (what, reason) => [
 // The static build has no server to configure: the connection is the Indexserver URL typed in this browser.
 function staticOverview(view) {
   const whatWorks = [
-    'OCR with character positions (Textreader tab): the browser calls processOcr on the Indexserver directly.',
-    'Reading a single archived object by id, with the same direct call the server makes.',
+    'Textreader: send a file or a sample invoice (archived in ELO, full text and preview waited for), OCR with character positions, and the OCR language list.',
+    'ELO / DATEV: send a PDF or TIFF through the IX importer, list objects by mask and read one object by id.',
   ];
   view.append(directConnectionCard(h),
     card('What works in this build',
@@ -312,6 +311,7 @@ function follow(box, stack) {
 const ELO_STEPS = [['Container', 'metadata form Beleg'], ['Document', 'upload PDF/TIFF'], ['Map value', 'ACCOUNTING_DATEV_DOCTYPE'], ['DX_STATUS', 'Start'], ['DocXtractor', 'in DX Verarbeitung'], ['Metadata', 'Done']];
 
 async function eloTab(view) {
+  if (STATIC_BUILD) return staticEloTab(view);
   const file = h('input', { type: 'file', accept: '.pdf,.tif,.tiff' });
   const container = h('input', { value: 'Beleg' });
   const documentMask = h('input', { value: '0' }); // the basic entry form, whatever its language
@@ -376,46 +376,148 @@ function previewView(upload, result) {
   return h('p', { class: 'warn' }, 'The Textreader had not made the preview yet when the wait ended; ELO adds it later.');
 }
 
-// Static build: the only Textreader feature that needs nothing but the Indexserver. The rest says why it cannot run.
-function staticOcrTab(view) {
+// Static build: the Textreader flows that are Indexserver calls, made by the browser. Everything else says why not.
+async function staticOcrTab(view) {
+  const samples = await fetch('samples/index.json').then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  const loadSample = async (file) => {
+    const response = await fetch(`samples/${file}`);
+    if (!response.ok) throw new Error(`The sample could not be read (HTTP ${response.status})`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return { name: file, base64: btoa(binary) };
+  };
+  const output = h('div');
+  const toTextreader = (upload) => busy(output, async () => {
+    const result = await api('/api/ocr', upload);
+    output.replaceChildren(
+      h('p', { class: 'ok' }, `Object ${result.documentId} · ${result.text.length} characters · waited ${Math.round(result.waitedMs / 1000)} s`),
+      h('div', { class: 'row' }, h('button', { onclick: () => download(`${upload.name}.txt`, result.text) }, 'Download text')),
+      previewView(upload, result),
+      h('pre', {}, result.text),
+      ...list(result.trace).length ? [h('details', {}, h('summary', {}, `HTTP requests sent (${list(result.trace).length})`),
+        list(result.trace).map((t, i) => h('details', {}, h('summary', {}, `${i + 1}. ${t.operation} -> HTTP ${t.status}`), h('code', {}, t.url))))] : []);
+  }, 'Archiving the file in ELO and waiting for the Textreader...');
+
+  // Samples: the invoices in the repository travel with the static build.
+  const sampleChoice = h('select', {}, ...samples.map((s) => h('option', { value: s.file }, s.file.replace(/\.pdf$/i, ''))));
+  const sendSample = async () => {
+    if (!sampleChoice.value) { output.replaceChildren(h('p', { class: 'warn' }, 'This build has no sample invoices.')); return; }
+    await toTextreader(await loadSample(sampleChoice.value));
+  };
+  const uploadFile = h('input', { type: 'file', accept: '.pdf,.tif,.tiff,.jpg,.jpeg,.png,.docx,.xlsx,.txt,.xml,.html' });
+  const sendUpload = async () => {
+    const [upload] = await readFiles(uploadFile);
+    if (!upload) { output.replaceChildren(h('p', { class: 'warn' }, 'Choose a file first.')); return; }
+    await toTextreader(upload);
+  };
+
+  // OCR with positions: one processOcr call, no archive.
   const imageFile = h('input', { type: 'file', accept: '.png,.jpg,.jpeg,.pdf' });
   const pageNumber = h('input', { type: 'number', min: '1', value: '1', title: 'Page of the PDF', style: 'width:5em' });
   const language = h('select', {}, ...['German', 'English', 'French', 'Spanish', 'Italian'].map((l) => h('option', { value: l }, l)));
-  const out = h('div');
-  const run = async () => {
+  const positionsOut = h('div');
+  const runPositions = async () => {
     let upload = (await readFiles(imageFile))[0];
-    if (!upload) { out.replaceChildren(h('p', { class: 'warn' }, 'Choose a PNG, JPEG or PDF file first.')); return; }
+    if (!upload) { positionsOut.replaceChildren(h('p', { class: 'warn' }, 'Choose a PNG, JPEG or PDF file first.')); return; }
     if (/\.pdf$/i.test(upload.name)) {
       try {
         const page = await pdfPageToPng(upload.base64, Number(pageNumber.value));
         upload = { name: `${upload.name.replace(/\.pdf$/i, '')}-page-${page.page}.png`, base64: page.base64 };
       } catch (error) {
-        out.replaceChildren(h('p', { class: 'bad' }, `The PDF could not be turned into an image: ${error.message}`));
+        positionsOut.replaceChildren(h('p', { class: 'bad' }, `The PDF could not be turned into an image: ${error.message}`));
         return;
       }
     }
     const mime = /\.jpe?g$/i.test(upload.name) ? 'image/jpeg' : 'image/png';
     const src = `data:${mime};base64,${upload.base64}`;
-    await busy(out, async () => {
+    await busy(positionsOut, async () => {
       const result = await api('/api/ocr/positions', { ...upload, language: language.value });
       const picture = h('div');
       const draw = (mode) => picture.replaceChildren(ocrOverlay(src, result, mode));
       const mode = h('select', { onchange: () => draw(mode.value) }, h('option', { value: 'words' }, 'Boxes per word'), h('option', { value: 'chars' }, 'Boxes per character'));
       draw('words');
-      out.replaceChildren(
+      positionsOut.replaceChildren(
         h('p', { class: 'ok' }, `${result.width} x ${result.height} px · ${result.characters} characters · ${result.words.length} words`),
         h('div', { class: 'row' }, mode, h('button', { onclick: () => download(`${upload.name}.positions.json`, JSON.stringify(result.words, null, 1)) }, 'Download words (JSON)')),
         picture, h('pre', {}, result.text));
     }, 'Running the OCR on the image through the Indexserver...');
   };
+
   view.append(
-    card('ELO Textreader', h('p', { class: 'hint' }, 'Only the OCR with character positions works without a backend: it is a single processOcr call the browser makes itself.')),
-    card('OCR with positions', h('div', { class: 'row' }, h('label', {}, 'Image or PDF', imageFile), h('label', {}, 'Page', pageNumber), h('label', {}, 'Language', language), h('button', { class: 'primary', onclick: run }, 'Run the OCR')), out),
-    ...staticNotice('Archiving a document and waiting for the full text', 'the file is archived in ELO and the Textreader is waited for, and that needs the local importer'),
-    ...staticNotice('The five reference invoices', 'the reference invoices are on the server disk'),
+    card('ELO Textreader', h('p', { class: 'hint' }, 'These flows are Indexserver calls made by this page: no backend, no files on disk.')),
+    card('Send a sample invoice to the Textreader',
+      h('p', { class: 'hint' }, 'The invoice is archived in ELO and the page waits for the full text the Textreader produces.'),
+      h('div', { class: 'row' }, h('label', {}, 'Sample', sampleChoice), h('button', { class: 'primary', onclick: sendSample }, 'Send to the Textreader'))),
+    card('Send your own file to the Textreader',
+      h('div', { class: 'row' }, h('label', {}, 'File', uploadFile), h('button', { class: 'primary', onclick: sendUpload }, 'Send to the Textreader'))),
+    card('OCR with positions',
+      h('p', { class: 'hint' }, 'One processOcr call with output format 7: no archive, no backend.'),
+      h('div', { class: 'row' }, h('label', {}, 'Image or PDF', imageFile), h('label', {}, 'Page', pageNumber), h('label', {}, 'Language', language), h('button', { class: 'primary', onclick: runPositions }, 'Run the OCR')), positionsOut),
+    output,
     ...staticNotice('Word, HTML and Markdown from the words', 'Word, HTML and Markdown are built by the local backend'),
     ...staticNotice('Direct ABBYY conversion', 'the ABBYY engine is started as a local process'),
     ...staticNotice('Restarting the Textreader or the Indexserver', 'it restarts a local process'));
+}
+
+// Static build: the ELO channel is also Indexserver calls: create the container, upload the file, set the map value
+// and DX_STATUS, then read the object back while DocXtractor works.
+function staticEloTab(view) {
+  const file = h('input', { type: 'file', accept: '.pdf,.tif,.tiff' });
+  const container = h('input', { value: 'Beleg' });
+  const documentMask = h('input', { value: '0' });
+  const docType = select(['INCOMING', 'OUTGOING']);
+  const output = h('div');
+  const send = () => busy(output, async () => {
+    const [upload] = await readFiles(file);
+    if (!upload) throw new Error('Select a file first');
+    const sent = await api('/api/elo/send', { ...upload, containerMask: container.value, documentMask: documentMask.value, docType: docType.value });
+    const live = h('div');
+    output.replaceChildren(card(`ELO object ${sent.containerId}`, live, h('h3', {}, 'HTTP requests sent'),
+      list(sent.trace).map((t, i) => h('details', {}, h('summary', {}, `${i + 1}. ${t.operation} -> HTTP ${t.status}${t.ms ? ` in ${t.ms} ms` : ''}`), h('code', {}, t.url)))));
+    const started = Date.now();
+    const wait = waiting(h, 'Waiting for DocXtractor', { since: started });
+    while (live.isConnected && Date.now() - started < 10 * 60_000) {
+      const object = await api(`/api/elo/object?id=${sent.containerId}`);
+      const status = object.fields.DX_STATUS ?? '';
+      const failed = /kann nicht|fehler|error/i.test(status);
+      const done = /^done$/i.test(status);
+      const step = done ? 5 : failed || /verarbeitung|importiert/i.test(status) ? 4 : 3;
+      wait.setText(`DX_STATUS: ${status || 'not set yet'}`);
+      if (done || failed) wait.stop();
+      live.replaceChildren(flow(ELO_STEPS, step, { failed, finished: done }),
+        done || failed ? h('p', {}, `DX_STATUS: ${status}, after ${formatElapsed(Date.now() - started)}.`) : wait,
+        h('p', { class: 'hint' }, `Container ${sent.containerId}, document ${sent.documentId}.`));
+      if (done || failed) return;
+      await sleep(5000);
+    }
+  }, 'Creating the container, uploading the file and setting DX_STATUS...');
+
+  const queueOut = h('div');
+  const mask = h('input', { value: 'Beleg', size: 14 });
+  const loadQueue = () => busy(queueOut, async () => {
+    const { objects } = await api(`/api/elo/queue?mask=${encodeURIComponent(mask.value)}`);
+    queueOut.replaceChildren(list(objects).length
+      ? table(['Object', 'Name', 'Mask', 'DX_STATUS', 'DX_DOC_CLASS'], list(objects).map((o) => [o.id, o.name, o.mask, o.status, o.docClass]))
+      : h('p', { class: 'hint' }, `No object has the mask ${mask.value}.`));
+  }, 'Reading the objects through the Indexserver...');
+
+  const objectId = h('input', { value: '', placeholder: 'object id', size: 12 });
+  const objectOut = h('div');
+  const readObject = () => busy(objectOut, async () => {
+    const object = await api(`/api/elo/object?id=${encodeURIComponent(objectId.value)}`);
+    objectOut.replaceChildren(
+      h('p', { class: 'ok' }, `Object ${object.id} · ${object.name} · mask ${object.mask}`),
+      table(['Field', 'Value'], Object.entries(object.fields ?? {}).map(([name, value]) => [name, value])));
+  }, 'Reading the object through the Indexserver...');
+
+  view.append(
+    card('ELO / DATEV', h('p', { class: 'hint' }, 'The IX importer channel, done by this page: the browser creates the container, uploads the file, sets the DATEV map value and DX_STATUS = Start.')),
+    card('Send a document to DocXtractor',
+      h('div', { class: 'row' }, h('label', {}, 'File (PDF or TIFF)', file), h('label', {}, 'Container mask', container), h('label', {}, 'Document mask', documentMask), h('label', {}, 'Doc type', docType),
+        h('button', { class: 'primary', onclick: send }, 'Send')), output),
+    card('Objects by mask', h('div', { class: 'row' }, h('label', {}, 'Mask', mask), h('button', { class: 'primary', onclick: loadQueue }, 'Read')), queueOut),
+    card('Read an object', h('div', { class: 'row' }, h('label', {}, 'Object id', objectId), h('button', { class: 'primary', onclick: readObject }, 'Read')), objectOut));
 }
 
 async function ocrTab(view) {

@@ -23,8 +23,6 @@ const NEEDS = {
   '/api/browse': 'it browses the disk of the local machine',
   '/api/vm/power': 'it powers a machine on through a local script',
   '/api/elo/connect': 'the connection is held by the local server',
-  '/api/elo/send': 'the ELO importer runs in the local backend',
-  '/api/elo/queue': 'the queue search is done by the local Indexserver client',
   '/api/elo/integration': 'the DataView configuration is read by the local Indexserver client',
   '/api/elo/restart': 'it restarts a local process',
   '/api/send': 'the ELO importer runs in the local backend',
@@ -53,7 +51,6 @@ const NEEDS = {
   '/api/learn/teach': 'it writes the learning files to the server disk',
   '/api/learn/forget': 'it deletes learning files on the server disk',
   '/api/learn/restore': 'it restores learning files on the server disk',
-  '/api/ocr': 'the file is archived in ELO and the Textreader is waited for, and that needs the local importer',
   '/api/ocr/samples': 'the reference invoices are on the server disk',
   '/api/ocr/export': 'Word, HTML and Markdown are built by the local backend',
   '/api/ocr/direct': 'the ABBYY engine is started as a local process',
@@ -116,20 +113,34 @@ const toBase64 = (text) => {
   return btoa(binary);
 };
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The issued URL comes from the server: a path such as "//other-host/x" must not move the credentials.
+function onConfiguredHost(issuedUrl, base) {
+  const issued = String(issuedUrl);
+  const path = /^(https?:)?\//.test(issued) ? issued : `/rest/${issued}`;
+  const target = new URL(path, `${base}/`);
+  if (target.origin !== new URL(base).origin) throw new Error('Refusing to send credentials to another host');
+  return target;
+}
+
 // A minimal Indexserver REST client: the same POSTs the server makes, issued by the browser instead.
 export function createIx(settings, fetchImpl = (...args) => fetch(...args)) {
   const base = String(settings.ixUrl ?? '').trim().replace(/\/+$/, '').replace(/\/(ix|rest)$/, '');
   if (!base || !settings.user || !settings.password) throw new Error(SETTINGS_HINT);
   const authorization = `Basic ${toBase64(`${settings.user}:${settings.password}`)}`;
+  const trace = [];
 
   async function call(operation, body) {
     const url = `${base}/rest/IXServicePortIF/${operation}`;
+    const started = Date.now();
     const response = await fetchImpl(url, {
       method: 'POST',
       headers: { authorization, 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify(body),
     });
     const text = await response.text();
+    trace.push({ operation, url, status: response.status, ms: Date.now() - started });
     let json = null;
     try {
       json = JSON.parse(text);
@@ -144,18 +155,31 @@ export function createIx(settings, fetchImpl = (...args) => fetch(...args)) {
     return json.result;
   }
 
-  // The stream URL comes from the server: a path such as "//other-host/x" must not move the credentials.
   async function download(issuedUrl) {
-    const issued = String(issuedUrl);
-    const path = /^(https?:)?\//.test(issued) ? issued : `/rest/${issued}`;
-    const target = new URL(path, `${base}/`);
-    if (target.origin !== new URL(base).origin) throw new Error('Refusing to send credentials to another host');
+    const target = onConfiguredHost(issuedUrl, base);
     const response = await fetchImpl(target.href, { headers: { authorization } });
-    if (!response.ok) throw new Error(`The character stream could not be read (HTTP ${response.status})`);
+    trace.push({ operation: 'download (ELO stream)', url: target.href, status: response.status });
+    if (!response.ok) throw new Error(`The stream could not be read (HTTP ${response.status})`);
     return new Uint8Array(await response.arrayBuffer());
   }
 
-  return { base, call, download };
+  // The document manager stores the request body as the document: raw bytes, no multipart.
+  async function postStream(issuedUrl, base64) {
+    const target = onConfiguredHost(issuedUrl, base);
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const response = await fetchImpl(target.href, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: bytes,
+    });
+    const text = await response.text();
+    trace.push({ operation: 'upload (ELO document manager)', url: `${target.origin}${target.pathname}`, status: response.status });
+    return { ok: response.ok, status: response.status, text };
+  }
+
+  return { base, parentId: String(settings.parentId ?? '1'), call, download, postStream, trace };
 }
 
 async function ocrPositions(ix, { name, base64, language = 'German', timeoutSeconds = 120 }) {
@@ -186,11 +210,126 @@ async function readObject(ix, id) {
   return { id: sord.id, guid: sord.guid, name: sord.name, mask: sord.maskName, type: sord.type, parentId: sord.parentId, fields };
 }
 
+const UNLOCK_NONE = { bset: '0' };
+const SHOWN_AS_IS = ['pdf', 'txt'];
+const TEXTREADER_TYPES = ['pdf', 'tif', 'tiff', 'jpg', 'jpeg', 'png', 'docx', 'xlsx', 'txt', 'xml', 'html'];
+
+async function createFolder(ix, parentId, maskId, name) {
+  const edit = await ix.call('createSord', { parentId: String(parentId), maskId, editInfoZ: { bset: '0', sordZ: SORD_ALL } });
+  edit.sord.name = name;
+  // Some ELO versions give a new entry of a form a document type (254 and above), which cannot hold children.
+  if (edit.sord.type >= 254) edit.sord.type = 1;
+  return ix.call('checkinSord', { sord: edit.sord, sordZ: SORD_ALL, unlockZ: UNLOCK_NONE });
+}
+
+async function ensureFolder(ix, parentId, name) {
+  const found = await ix.call('findFirstSords', { findInfo: { findChildren: { parentId: String(parentId) } }, max: 500, sordZ: SORD_ALL });
+  const existing = (found.sords ?? []).find((s) => s.name === name && !(s.type >= 254));
+  return existing ? existing.id : createFolder(ix, parentId, '1', name);
+}
+
+async function uploadDocument(ix, parentId, maskId, name, base64, ext) {
+  const edit = await ix.call('createDoc', { parentId: String(parentId), maskId, docTemplate: '', editInfoZ: { bset: '0', sordZ: SORD_ALL } });
+  edit.sord.name = name;
+  const begun = await ix.call('checkinDocBegin', { document: { objId: '', docs: [{ ext, pathId: edit.sord.path }] } });
+  const version = begun.docs[0];
+  const upload = await ix.postStream(version.url, base64);
+  if (!upload.ok) throw new Error(`Upload failed (HTTP ${upload.status})`);
+  version.uploadResult = upload.text;
+  const done = await ix.call('checkinDocEnd', { sord: edit.sord, sordZ: SORD_ALL, document: begun, unlockZ: UNLOCK_NONE });
+  return done.objId;
+}
+
+async function setIndexFields(ix, objId, values) {
+  const edit = await ix.call('checkoutSord', { objId: String(objId), editInfoZ: { bset: '0', sordZ: SORD_ALL }, lockZ: UNLOCK_NONE });
+  for (const [name, value] of Object.entries(values)) {
+    const key = edit.sord.objKeys.find((k) => k.name === name);
+    if (!key) throw new Error(`The metadata form has no field ${name}`);
+    key.data = [value];
+  }
+  await ix.call('checkinSord', { sord: edit.sord, sordZ: SORD_ALL, unlockZ: UNLOCK_NONE });
+}
+
+// The Textreader also makes the preview ELO shows in its clients (a PDF). A PDF and a plain text file get none.
+async function waitForPreview(ix, documentId, suffix, { previewTimeoutMs, intervalMs }, firstDoc) {
+  if (SHOWN_AS_IS.includes(suffix)) return { preview: null, previewState: 'source' };
+  const started = Date.now();
+  let doc = firstDoc;
+  for (;;) {
+    const preview = doc?.preview;
+    if (preview?.fileData?.data || preview?.url) {
+      const bytes = preview.fileData?.data
+        ? Uint8Array.from(atob(preview.fileData.data), (c) => c.charCodeAt(0))
+        : await ix.download(preview.url);
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return { preview: { base64: btoa(binary), ext: preview.ext ?? 'pdf', contentType: preview.contentType ?? 'application/pdf', size: bytes.length }, previewState: 'ready' };
+    }
+    if (Date.now() - started >= previewTimeoutMs) return { preview: null, previewState: 'not-ready' };
+    await sleep(intervalMs);
+    doc = (await ix.call('checkoutDoc', { objID: documentId, objId: documentId, docID: '', editInfoZ: { bset: '-1', sordZ: SORD_ALL }, lockZ: { bset: '0' } })).document?.docs?.[0];
+  }
+}
+
+// Archive the file in ELO, wait for the full text the Textreader produces and download it: the same steps the server
+// takes, with the browser making the calls.
+async function textreaderExtract(ix, { name, base64, timeoutMs = 240_000, intervalMs = 4000, previewTimeoutMs = 90_000 }) {
+  const suffix = String(name ?? '').split('.').pop().toLowerCase();
+  if (!TEXTREADER_TYPES.includes(suffix)) throw new Error(`Unsupported file type: .${suffix}`);
+  if (!base64) throw new Error('The file is empty');
+  const title = `OCR ${new Date().toISOString().slice(0, 19).replace(/:/g, '-')} ${String(name).replace(/\.[^.]+$/, '')}`.slice(0, 120);
+  const labId = await ensureFolder(ix, ix.parentId, 'DocXtractor Lab');
+  const folderId = await ensureFolder(ix, labId, 'Textreader');
+  const documentId = String(await uploadDocument(ix, folderId, '0', title, base64, suffix));
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const info = await ix.call('checkoutDoc', { objID: documentId, objId: documentId, docID: '', editInfoZ: { bset: '-1', sordZ: SORD_ALL }, lockZ: { bset: '0' } });
+    const fulltext = info.document?.docs?.[0]?.fulltextContent;
+    if (fulltext?.url && Number(fulltext.size) > 0) {
+      const text = new TextDecoder('utf-8').decode(await ix.download(fulltext.url)).replace(/^\uFEFF/, '');
+      const preview = await waitForPreview(ix, documentId, suffix, { previewTimeoutMs, intervalMs }, info.document.docs[0]);
+      return { documentId, title, text, waitedMs: Date.now() - started, ...preview };
+    }
+    await sleep(intervalMs);
+  }
+  throw new Error(`The Textreader produced no full text for object ${documentId} within ${Math.round(timeoutMs / 1000)} s. If this repeats for every file, the Indexserver sender may be stuck: use "Restart" in the local run.`);
+}
+
+// IX Importer channel: a container with the invoice form, the file inside it, then DX_STATUS = Start.
+async function sendViaIxImporter(ix, { name, base64, containerMask = 'Beleg', documentMask = '0', startValue = 'Start', docType = 'INCOMING' }) {
+  const suffix = String(name ?? '').split('.').pop().toLowerCase();
+  if (!['pdf', 'tif', 'tiff'].includes(suffix)) throw new Error('The IX importer accepts PDF and TIFF');
+  if (!base64) throw new Error('The file is empty');
+  const title = `LAB ${new Date().toISOString().slice(0, 19).replace(/:/g, '-')} ${String(name).replace(/\.[^.]+$/, '')}`.slice(0, 120);
+  const labId = await ensureFolder(ix, ix.parentId, 'DocXtractor Lab');
+  const containerId = await createFolder(ix, labId, containerMask, title);
+  const documentId = await uploadDocument(ix, containerId, documentMask, title, base64, suffix);
+  // ELO for DATEV: DATEV.spl asserts this map value (INCOMING or OUTGOING) during import.
+  if (docType) {
+    await ix.call('checkinMap', { domainName: 'objekte', id: String(containerId), mapId: Number(containerId), data: [{ key: 'ACCOUNTING_DATEV_DOCTYPE', value: docType }], unlockZ: UNLOCK_NONE });
+  }
+  // Set last, so the importer never sees an empty container.
+  await setIndexFields(ix, containerId, { DX_STATUS: startValue });
+  return { containerId, documentId, title };
+}
+
+async function findByMask(ix, maskName, max = 30) {
+  const result = await ix.call('findFirstSords', { findInfo: { findByIndex: { maskId: maskName } }, max, sordZ: SORD_ALL });
+  return (result.sords ?? []).map((s) => ({
+    id: s.id, name: s.name, mask: s.maskName, parentId: s.parentId,
+    status: (s.objKeys ?? []).find((k) => k.name === 'DX_STATUS')?.data?.[0] ?? '',
+    docClass: (s.objKeys ?? []).find((k) => k.name === 'DX_DOC_CLASS')?.data?.[0] ?? '',
+  }));
+}
+
 // What the browser does itself, keyed by the path the frontend already calls.
 const DIRECT = {
   '/api/ocr/positions': (path, body, ix) => ocrPositions(ix, body ?? {}),
   '/api/ocr/languages': (path, body, ix) => ix.call('processOcr', { ocrInfo: { queryLanguages: {} } }),
+  '/api/ocr': async (path, body, ix) => ({ ...(await textreaderExtract(ix, body ?? {})), trace: ix.trace }),
   '/api/elo/object': (path, body, ix) => readObject(ix, new URLSearchParams(path.split('?')[1] ?? '').get('id')),
+  '/api/elo/queue': async (path, body, ix) => ({ objects: await findByMask(ix, new URLSearchParams(path.split('?')[1] ?? '').get('mask') || 'Beleg', 30) }),
+  '/api/elo/send': async (path, body, ix) => ({ ...(await sendViaIxImporter(ix, body ?? {})), trace: ix.trace }),
 };
 
 async function localCall(fetchImpl, path, body) {

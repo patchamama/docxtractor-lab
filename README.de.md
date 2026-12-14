@@ -1,5 +1,7 @@
 # DocXtractor Lab
 
+**Online ausprobieren (ohne Installation, ohne Backend):** <https://patchamama.github.io/docxtractor-lab/> — die Seite spricht direkt mit dem ELO Indexserver.
+
 [English](README.md) | [Español](README.es.md) | **Deutsch**
 
 ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A522.5-339933?logo=nodedotjs&logoColor=white)

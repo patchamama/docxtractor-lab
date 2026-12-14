@@ -1,5 +1,7 @@
 # DocXtractor Lab
 
+**Probalo en línea (sin instalar, sin backend):** <https://patchamama.github.io/docxtractor-lab/> — la página habla directo con tu ELO Indexserver. Qué corre ahí y qué necesita el backend local: [Build estático en GitHub Pages](#build-estático-en-github-pages).
+
 [English](README.md) | **Español** | [Deutsch](README.de.md)
 
 ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A522.5-339933?logo=nodedotjs&logoColor=white)
@@ -170,9 +172,10 @@ Ese build **no tiene backend ni disco**. La página corre en el navegador y habl
 
 | Funciona sin backend | Necesita backend |
 |---|---|
-| OCR con posición de caracteres: una llamada `processOcr` con formato de salida 7 y el stream de caracteres | Archivar un documento y esperar el texto completo (lo hace el importador local) |
-| Leer un objeto archivado por id (`checkoutSord`) | Las facturas de referencia, los previews, los logs, las licencias, los archivos de learning, los tours y la documentación: archivos en el disco del servidor |
-| | El simulador, el SQL Server, los reinicios, el encendido de VM y el motor ABBYY: procesos y estado locales |
+| Textreader: enviar un archivo o una factura de ejemplo (se archiva en ELO y se espera el texto completo y el preview) | Previews y lecturas de archivos del disco del servidor, logs, licencias, learning, tours y documentación |
+| Textreader: OCR con posición de caracteres y la lista de idiomas de OCR | El simulador, el SQL Server, los reinicios, el encendido de VM y el motor ABBYY: procesos y estado locales |
+| ELO / DATEV: enviar un PDF o TIFF por el IX importer, listar objetos por máscara y leer un objeto por id | El canal de carpeta de intercambio y el tour guiado |
+|  | Las cinco facturas de referencia pintadas (`/api/ocr/samples`) y la exportación a Word/HTML/Markdown |
 
 Todo lo demás lo dice donde estarían sus controles: *Not available in this build: it requires a backend or disk access (motivo)*.
 

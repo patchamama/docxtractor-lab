@@ -134,7 +134,7 @@ test('S1: the static build holds the files the pages load, vendor included, and 
   const site = join(mkdtempSync(join(tmpdir(), 'dx-site-')), 'site');
   execFileSync(process.execPath, [join(root, 'scripts', 'build-static.mjs'), site], { cwd: root, stdio: 'pipe' });
   for (const file of ['index.html', 'app.js', 'static-mode.js', 'ocr-parse.mjs', 'style.css', 'finereader.html', '.nojekyll',
-    'vendor/mermaid.js', 'vendor/pdf.mjs', 'vendor/pdf.worker.mjs', 'version.json']) {
+    'vendor/mermaid.js', 'vendor/pdf.mjs', 'vendor/pdf.worker.mjs', 'version.json', 'samples/index.json']) {
     assert.ok(existsSync(join(site, file)), `${file} is missing from the static build`);
   }
   // GitHub Pages serves this from /docxtractor-lab/: an absolute /app.js would resolve to the domain root.
@@ -145,4 +145,93 @@ test('S1: the static build holds the files the pages load, vendor included, and 
   // No server code and no data travel to the static build.
   assert.ok(!existsSync(join(site, 'server.mjs')), 'the static build must not contain server.mjs');
   assert.ok(!existsSync(join(site, 'runtime')), 'the static build must not contain runtime data');
+});
+
+
+// A stub Indexserver that records the operations the browser issues, so the whole flow can be checked without ELO.
+function stubIx() {
+  const ops = [];
+  const respond = (op, body) => {
+    if (op === 'findFirstSords') {
+      if (body.findInfo?.findChildren?.parentId === '1') return { sords: [{ id: '100', name: 'DocXtractor Lab', type: 1 }] };
+      if (body.findInfo?.findChildren?.parentId === '100') return { sords: [{ id: '101', name: 'Textreader', type: 1 }] };
+      return { sords: [{ id: '900', name: 'Beleg 1', maskName: 'Beleg', parentId: '100', objKeys: [{ name: 'DX_STATUS', data: ['Done'] }, { name: 'DX_DOC_CLASS', data: ['Invoice'] }] }] };
+    }
+    if (op === 'createSord' || op === 'createDoc') return { sord: { name: '', type: 1, path: 'p1', objKeys: [] } };
+    if (op === 'checkinSord') return '777';
+    if (op === 'checkinDocBegin') return { docs: [{ url: 'http://elo:9090/rest/dm/1' }] };
+    if (op === 'checkinDocEnd') return { objId: '888' };
+    if (op === 'checkoutDoc') return { document: { docs: [{ fulltextContent: { url: '/rest/ft/1', size: 13 } }] } };
+    if (op === 'checkoutSord') return { sord: { id: '777', guid: 'g', name: 'Beleg 1', maskName: 'Beleg', type: 1, parentId: '100', objKeys: [{ name: 'DX_STATUS', data: [''] }] } };
+    return {};
+  };
+  const fetchImpl = async (url, init = {}) => {
+    const target = String(url);
+    if (target.includes('/IXServicePortIF/')) {
+      const op = target.split('/IXServicePortIF/')[1];
+      const body = JSON.parse(init.body ?? '{}');
+      ops.push({ op, body, headers: init.headers ?? {} });
+      return { ok: true, status: 200, text: async () => JSON.stringify({ result: respond(op, body) }) };
+    }
+    if (target.includes('/rest/dm/')) {
+      ops.push({ op: 'upload', body: init.body, headers: init.headers ?? {} });
+      return { ok: true, status: 200, text: async () => 'uploaded' };
+    }
+    if (target.includes('/rest/ft/')) {
+      ops.push({ op: 'fulltext' });
+      return { ok: true, status: 200, arrayBuffer: async () => Buffer.from('Hello invoice', 'utf8') };
+    }
+    throw new Error(`unexpected request to ${target}`);
+  };
+  return { ops, api: createApi({ static: true, fetchImpl, settings: () => ({ ...settings, parentId: '1' }) }) };
+}
+
+test('S2: sending a document to the Textreader archives it, waits for the full text and returns it', async () => {
+  const { ops, api } = stubIx();
+  const result = await api('/api/ocr', { name: 'scan.pdf', base64: Buffer.from('%PDF-1.4').toString('base64') });
+  assert.equal(result.documentId, '888');
+  assert.equal(result.text, 'Hello invoice');
+  assert.deepEqual(ops.map((o) => o.op), ['findFirstSords', 'findFirstSords', 'createDoc', 'checkinDocBegin', 'upload', 'checkinDocEnd', 'checkoutDoc', 'fulltext']);
+  const upload = ops.find((o) => o.op === 'upload');
+  assert.equal(upload.headers['content-type'], 'application/octet-stream');
+  assert.equal(Buffer.from(upload.body).toString('utf8'), '%PDF-1.4');
+  // The document is created inside DocXtractor Lab / Textreader, never elsewhere.
+  assert.equal(ops.find((o) => o.op === 'createDoc').body.parentId, '101');
+  assert.ok(Array.isArray(result.trace) && result.trace.some((t) => t.operation === 'checkinDocBegin'));
+});
+
+test('S2: sending through the IX importer sets the DATEV map value and DX_STATUS last', async () => {
+  const { ops, api } = stubIx();
+  const sent = await api('/api/elo/send', { name: 'invoice.pdf', base64: Buffer.from('%PDF-1.4').toString('base64'), docType: 'OUTGOING' });
+  assert.equal(sent.containerId, '777');
+  assert.equal(sent.documentId, '888');
+  const names = ops.map((o) => o.op);
+  // One lookup finds the lab folder; the container itself is created inside it (lib/elo.mjs does the same).
+  assert.deepEqual(names, ['findFirstSords', 'createSord', 'checkinSord', 'createDoc', 'checkinDocBegin', 'upload', 'checkinDocEnd', 'checkinMap', 'checkoutSord', 'checkinSord']);
+  assert.deepEqual(ops.find((o) => o.op === 'checkinMap').body.data, [{ key: 'ACCOUNTING_DATEV_DOCTYPE', value: 'OUTGOING' }]);
+  // DX_STATUS = Start travels in the last checkinSord, after the file and the map value are in place.
+  const last = ops.at(-1).body.sord;
+  assert.deepEqual(last.objKeys.find((k) => k.name === 'DX_STATUS').data, ['Start']);
+});
+
+test('S2: objects are listed by mask and one object is read by id', async () => {
+  const { api } = stubIx();
+  const { objects } = await api('/api/elo/queue?mask=Beleg');
+  assert.deepEqual(objects, [{ id: '900', name: 'Beleg 1', mask: 'Beleg', parentId: '100', status: 'Done', docClass: 'Invoice' }]);
+  const object = await api('/api/elo/object?id=777');
+  assert.equal(object.id, '777');
+  assert.equal(object.mask, 'Beleg');
+  assert.deepEqual(object.fields, { DX_STATUS: '' });
+});
+
+test('S2: the static build ships the sample invoices so the page can send them', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const site = join(mkdtempSync(join(tmpdir(), 'dx-samples-')), 'site');
+  execFileSync(process.execPath, [join(root, 'scripts', 'build-static.mjs'), site], { cwd: root, stdio: 'pipe' });
+  const manifest = JSON.parse(readFileSync(join(site, 'samples', 'index.json'), 'utf8'));
+  assert.equal(manifest.length, 5);
+  for (const entry of manifest) {
+    assert.match(entry.file, /^case-\d_.*\.pdf$/);
+    assert.ok(existsSync(join(site, 'samples', entry.file)), `${entry.file} is missing from the static build`);
+  }
 });
