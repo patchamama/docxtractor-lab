@@ -11,6 +11,7 @@ import { ocrOverlay } from './ocrview.js';
 import { pdfPageToPng } from './pdfimage.js';
 import { openPreviewModal } from './previewmodal.js';
 import { CURL_EXAMPLE } from './textreader-curl.js';
+import { availabilitySummary, createApi, directConnectionCard, isStaticMode, staticVersion, unavailableMessage } from './static-mode.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
 function h(tag, props = {}, ...children) {
@@ -24,12 +25,28 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
-async function api(path, body) {
-  const response = await fetch(path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
-  return data;
-}
+// One request helper for both builds. With the backend it calls /api as before; without it, the static module answers
+// what the browser can do alone and refuses the rest with a message that names what it would need.
+const STATIC_BUILD = isStaticMode();
+const api = createApi({ static: STATIC_BUILD });
+
+// Tabs that cannot do anything in the static build: the message replaces the tab instead of a half broken panel.
+const STATIC_UNAVAILABLE = {
+  'Exchange folder': 'the exchange folder is read from the server disk',
+  'ELO / DATEV': 'the ELO importer runs in the local backend',
+  'Test invoices': 'the test invoices are files on the server disk',
+  'Viewer': 'the previews are rendered from files on the server disk',
+  'Simulator': 'the simulated DocXtractor runs in the local backend',
+  'Workflows': 'the workflow diagrams are built by the local backend',
+  'Watcher': 'it watches a folder on the local machine',
+  'Compare': 'it compares two runs held by the local backend',
+  'Learning': 'the learning files are on the server disk',
+  'Guided tour': 'the guided tours are files on the server disk',
+  'Database': 'it connects to the SQL Server from the local backend',
+  'License': 'the licence files are on the server disk',
+  'Logs': 'the logs are files on the server disk',
+  'Documentation': 'the documentation is read from the server disk',
+};
 
 const list = (value) => [value ?? []].flat();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -122,7 +139,30 @@ function pretty(text) {
 }
 
 // ---------------------------------------------------------------- Connection
+// What the static build says in place of a tab that needs the backend.
+const staticNotice = (what, reason) => [
+  card(what, h('p', { class: 'warn' }, unavailableMessage(reason)),
+    h('p', { class: 'hint' }, 'This page has no backend behind it. Run the lab locally (npm start or docker compose up) to use it: the work happens on that machine and on its disk.')),
+];
+
+// The static build has no server to configure: the connection is the Indexserver URL typed in this browser.
+function staticOverview(view) {
+  const whatWorks = [
+    'OCR with character positions (Textreader tab): the browser calls processOcr on the Indexserver directly.',
+    'Reading a single archived object by id, with the same direct call the server makes.',
+  ];
+  view.append(directConnectionCard(h),
+    card('What works in this build',
+      h('p', { class: 'hint' }, 'This page runs in your browser and talks straight to the ELO Indexserver: no backend, no files on disk.'),
+      h('ul', {}, whatWorks.map((text) => h('li', {}, text)))),
+    card('What needs the local backend',
+      h('p', { class: 'hint' }, 'Every other option says so in its tab. These are the reasons it gives:'),
+      h('ul', {}, availabilitySummary().slice(0, 60).map(({ path, reason }) => h('li', {}, h('code', {}, path), ' — ', reason)))),
+  );
+}
+
 async function overview(view) {
+  if (STATIC_BUILD) return staticOverview(view);
   const status = h('div');
   const loadStatus = () => busy(status, async () => {
     const s = await api('/api/status');
@@ -336,7 +376,50 @@ function previewView(upload, result) {
   return h('p', { class: 'warn' }, 'The Textreader had not made the preview yet when the wait ended; ELO adds it later.');
 }
 
+// Static build: the only Textreader feature that needs nothing but the Indexserver. The rest says why it cannot run.
+function staticOcrTab(view) {
+  const imageFile = h('input', { type: 'file', accept: '.png,.jpg,.jpeg,.pdf' });
+  const pageNumber = h('input', { type: 'number', min: '1', value: '1', title: 'Page of the PDF', style: 'width:5em' });
+  const language = h('select', {}, ...['German', 'English', 'French', 'Spanish', 'Italian'].map((l) => h('option', { value: l }, l)));
+  const out = h('div');
+  const run = async () => {
+    let upload = (await readFiles(imageFile))[0];
+    if (!upload) { out.replaceChildren(h('p', { class: 'warn' }, 'Choose a PNG, JPEG or PDF file first.')); return; }
+    if (/\.pdf$/i.test(upload.name)) {
+      try {
+        const page = await pdfPageToPng(upload.base64, Number(pageNumber.value));
+        upload = { name: `${upload.name.replace(/\.pdf$/i, '')}-page-${page.page}.png`, base64: page.base64 };
+      } catch (error) {
+        out.replaceChildren(h('p', { class: 'bad' }, `The PDF could not be turned into an image: ${error.message}`));
+        return;
+      }
+    }
+    const mime = /\.jpe?g$/i.test(upload.name) ? 'image/jpeg' : 'image/png';
+    const src = `data:${mime};base64,${upload.base64}`;
+    await busy(out, async () => {
+      const result = await api('/api/ocr/positions', { ...upload, language: language.value });
+      const picture = h('div');
+      const draw = (mode) => picture.replaceChildren(ocrOverlay(src, result, mode));
+      const mode = h('select', { onchange: () => draw(mode.value) }, h('option', { value: 'words' }, 'Boxes per word'), h('option', { value: 'chars' }, 'Boxes per character'));
+      draw('words');
+      out.replaceChildren(
+        h('p', { class: 'ok' }, `${result.width} x ${result.height} px · ${result.characters} characters · ${result.words.length} words`),
+        h('div', { class: 'row' }, mode, h('button', { onclick: () => download(`${upload.name}.positions.json`, JSON.stringify(result.words, null, 1)) }, 'Download words (JSON)')),
+        picture, h('pre', {}, result.text));
+    }, 'Running the OCR on the image through the Indexserver...');
+  };
+  view.append(
+    card('ELO Textreader', h('p', { class: 'hint' }, 'Only the OCR with character positions works without a backend: it is a single processOcr call the browser makes itself.')),
+    card('OCR with positions', h('div', { class: 'row' }, h('label', {}, 'Image or PDF', imageFile), h('label', {}, 'Page', pageNumber), h('label', {}, 'Language', language), h('button', { class: 'primary', onclick: run }, 'Run the OCR')), out),
+    ...staticNotice('Archiving a document and waiting for the full text', 'the file is archived in ELO and the Textreader is waited for, and that needs the local importer'),
+    ...staticNotice('The five reference invoices', 'the reference invoices are on the server disk'),
+    ...staticNotice('Word, HTML and Markdown from the words', 'Word, HTML and Markdown are built by the local backend'),
+    ...staticNotice('Direct ABBYY conversion', 'the ABBYY engine is started as a local process'),
+    ...staticNotice('Restarting the Textreader or the Indexserver', 'it restarts a local process'));
+}
+
 async function ocrTab(view) {
+  if (STATIC_BUILD) return staticOcrTab(view);
   const files = h('input', { type: 'file', multiple: true, accept: '.pdf,.tif,.tiff,.jpg,.jpeg,.png,.docx,.xlsx,.txt,.xml,.html' });
   const output = h('div');
   const run = async () => {
@@ -1039,7 +1122,8 @@ function openTab(index) {
     pane = h('div');
     panes.set(name, pane);
     view.append(pane);
-    render(pane).catch((error) => pane.append(errorBox(error)));
+    if (STATIC_BUILD && STATIC_UNAVAILABLE[name]) pane.append(...staticNotice(name, STATIC_UNAVAILABLE[name]));
+    else render(pane).catch((error) => pane.append(errorBox(error)));
   }
   pane.hidden = false;
   [...document.querySelectorAll('#tabs button')].forEach((b, i) => b.classList.toggle('active', i === index));
@@ -1054,6 +1138,11 @@ const engineState = (name, engine, states) => {
 
 async function refreshHealth() {
   const box = document.getElementById('health');
+  if (STATIC_BUILD) {
+    box.replaceChildren(h('span', { class: 'hint' }, 'Static build: the browser talks straight to the ELO Indexserver'));
+    staticVersion().then((version) => { if (version) document.getElementById('version').textContent = `v${version}`; });
+    return;
+  }
   try {
     const [config, engines] = await Promise.all([api('/api/config'), api('/api/engines')]);
     document.getElementById('version').textContent = `v${config.version}`;

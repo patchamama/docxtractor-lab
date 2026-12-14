@@ -49,8 +49,11 @@ const STATIC = {
   '/textreader-curl.js': ['public/textreader-curl.js', 'text/javascript'],
   '/pdfimage.js': ['public/pdfimage.js', 'text/javascript'],
   '/connection-pick.js': ['public/connection-pick.js', 'text/javascript'],
+  '/static-mode.js': ['public/static-mode.js', 'text/javascript'],
   '/learning-diff.js': ['public/learning-diff.js', 'text/javascript'],
   '/style.css': ['public/style.css', 'text/css'],
+  // The character stream parser, shared with the browser in the static build.
+  '/ocr-parse.mjs': ['public/ocr-parse.mjs', 'text/javascript'],
   '/vendor/pdf.mjs': ['node_modules/pdfjs-dist/build/pdf.min.mjs', 'text/javascript'],
   '/vendor/pdf.worker.mjs': ['node_modules/pdfjs-dist/build/pdf.worker.min.mjs', 'text/javascript'],
   '/vendor/mermaid.js': ['node_modules/mermaid/dist/mermaid.min.js', 'text/javascript'],

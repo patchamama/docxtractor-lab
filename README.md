@@ -180,6 +180,22 @@ The immediate `lab_analysis_*.json` result needs a small custom hook on the subs
 
 > **Warning:** if the subsystem also uses ELO Flows, check scripts that assume every stack has `$ArchivId`. In our tests this caused an importer restart loop until it was guarded (section 20).
 
+## Static build on GitHub Pages
+
+Every push to `main` publishes the frontend to <https://patchamama.github.io/docxtractor-lab/> (`.github/workflows/pages.yml`). The same output is built locally with `npm run build:static`, which writes `_site/` (git-ignored).
+
+That build has **no backend and no disk**. The page runs in the browser and talks straight to the ELO Indexserver typed in the *Direct connection* card; the URL, the user and the password stay in that browser (localStorage) and are sent only to that Indexserver, the same `POST /rest/IXServicePortIF/<operation>` calls the server makes.
+
+| Works without a backend | Needs one |
+|---|---|
+| OCR with character positions: one `processOcr` call, output format 7, plus the character stream | Archiving a document and waiting for its full text (the local importer does it) |
+| Reading an archived object by id (`checkoutSord`) | The reference invoices, previews, logs, licences, learning files, tours and documentation: files on the server disk |
+| | The simulator, the SQL Server, restarts, VM power and the ABBYY engine: local processes and state |
+
+Everything else says so where its controls would be: *Not available in this build: it requires a backend or disk access (reason)*.
+
+Two conditions for the direct calls: the browser must reach the Indexserver, and the Indexserver must allow this origin (CORS). A lab behind the server's network, or without CORS, refuses the call and the page reports what the Indexserver answered.
+
 ## The app, tab by tab
 
 The user interface is in English. The header always shows the selected target and whether `CoordinatorKernel` is running.
@@ -420,6 +436,7 @@ The browser never receives a password from this file: the server applies it. **W
 | `npm run samples` | Write the five invoices and expected JSON to `samples/` |
 | `npm run suite -- docxtractor textreader elo` | Measure against the **running** app and real engines |
 | `npm run simulator` | Standalone simulator; Indexserver subset at `http://127.0.0.1:5300/ix-sim`. It does not load `.env`: set variables in the shell |
+| `npm run build:static` | Assemble `_site/`, the static build published on GitHub Pages (no backend, no data) |
 
 ## Safety
 

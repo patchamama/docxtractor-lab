@@ -1,6 +1,7 @@
 // The FineReader page: upload PDFs (or images) and download them as Word, HTML, Markdown and more, converted by the
 // ABBYY FineReader Engine, either from a local copy (vendor-abbyy) or from a machine with ELO installed.
 import { waiting } from './wait.js';
+import { createApi, isStaticMode, unavailableMessage } from './static-mode.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
 function h(tag, props = {}, ...children) {
@@ -13,12 +14,8 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
-async function api(path, body) {
-  const response = await fetch(path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
-  return data;
-}
+// Same helper as the main page: with the backend it calls /api, without it the static module refuses with the reason.
+const api = createApi({ static: isStaticMode() });
 
 const FORMATS = [
   ['docx', 'Word (.docx)', true, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
@@ -52,6 +49,13 @@ function save(file, baseName) {
 
 async function main() {
   const view = document.getElementById('view');
+  // The whole page is about an engine on a machine: there is nothing to do without the backend.
+  if (isStaticMode()) {
+    view.append(h('section', { class: 'card' }, h('h2', {}, 'ABBYY FineReader'),
+      h('p', { class: 'warn' }, unavailableMessage('the ABBYY engine is started as a local process')),
+      h('p', { class: 'hint' }, 'Run the lab locally (npm start) to convert documents: the engine and its licence stay on that machine.')));
+    return;
+  }
   const status = await api('/api/finereader/status');
   const targets = await api('/api/targets').catch(() => ({ targets: [], hyperVError: 'This computer cannot list machines' }));
 

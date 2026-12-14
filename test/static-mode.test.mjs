@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { UNAVAILABLE_MESSAGE, classify, createApi, isStaticMode, unavailableMessage } from '../public/static-mode.js';
+
+// The endpoints the frontend calls today (public/*.js). Every one of them must be either done in the browser or
+// refused with a reason that names what it needs; none may fall through to a silent proxy.
+const CALLED = [
+  '/api/config', '/api/engines', '/api/status', '/api/targets', '/api/target', '/api/target/probe', '/api/browse',
+  '/api/vm/power', '/api/elo/connect', '/api/elo/send', '/api/elo/object', '/api/elo/queue', '/api/elo/restart',
+  '/api/elo/integration', '/api/send', '/api/watch', '/api/stack', '/api/file', '/api/capture', '/api/captures',
+  '/api/samples', '/api/generate', '/api/preview', '/api/open-folder', '/api/logs', '/api/logs/related',
+  '/api/license', '/api/license/inspect', '/api/license/install', '/api/restart', '/api/db', '/api/doc',
+  '/api/learn/options', '/api/learn/backups', '/api/learn/invoice', '/api/learn/list', '/api/learn/state',
+  '/api/learn/teach', '/api/learn/forget', '/api/learn/restore',
+  '/api/ocr', '/api/ocr/positions', '/api/ocr/languages', '/api/ocr/samples', '/api/ocr/export', '/api/ocr/direct',
+  '/api/finereader/status', '/api/finereader/machine',
+  '/api/sim', '/api/sim/config', '/api/sim/models', '/api/sim/prompt', '/api/sim/extract',
+  '/api/tours', '/api/tour/start',
+];
+
+const utf16 = (text) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
+const charStream = [
+  '<page no=0 count=3>',
+  '<ch idx=0 c=A org=A l=10 t=12, r=30 b=40 />',
+  '<ch idx=1 c=B org=B l=32 t=12, r=52 b=40 />',
+  '<ch idx=2 c=  org=  l=0 t=0, r=0 b=0 />',
+  '</page>',
+].join('\r\n');
+
+const settings = { ixUrl: 'http://elo:9090/repository/ix', user: 'Administrator', password: 'elo' };
+
+function fakeIx({ exception = null, stream = utf16(charStream) } = {}) {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method ?? 'GET', headers: init.headers ?? {}, body: init.body });
+    if (exception) return { ok: true, status: 200, text: async () => JSON.stringify({ exception }) };
+    if (String(url).includes('IXServicePortIF')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ result: { recognizeFile: { width: 1240, height: 400, skewAngle: 0, textData: { stream: { url: '/rest/stream/1' } } } } }) };
+    }
+    return { ok: true, status: 200, arrayBuffer: async () => stream, text: async () => '' };
+  };
+  return { calls, fetchImpl };
+}
+
+test('S3: an option without a backend says it is not available and names what it needs', () => {
+  assert.equal(UNAVAILABLE_MESSAGE, 'Not available in this build: it requires a backend or disk access');
+  assert.equal(unavailableMessage('the reference invoices are on the server disk'),
+    'Not available in this build: it requires a backend or disk access (the reference invoices are on the server disk).');
+  assert.equal(classify('/api/ocr/samples').kind, 'unavailable');
+  assert.match(classify('/api/ocr/samples').reason, /disk/);
+});
+
+test('S3: every endpoint the frontend calls is either done in the browser or refused with its own reason', () => {
+  for (const path of CALLED) {
+    const verdict = classify(path);
+    assert.ok(['direct', 'unavailable'].includes(verdict.kind), `${path} has no verdict`);
+    if (verdict.kind === 'unavailable') {
+      assert.notEqual(verdict.reason, 'the local backend', `${path} must name what it needs`);
+    }
+  }
+  // Anything new that nobody classified is refused instead of being proxied by a server that is not there.
+  assert.deepEqual(classify('/api/something-new'), { kind: 'unavailable', reason: 'the local backend' });
+});
+
+test('S2: OCR with positions runs in the browser against the Indexserver, with Basic auth', async () => {
+  const { calls, fetchImpl } = fakeIx();
+  const api = createApi({ static: true, fetchImpl, settings: () => settings });
+  const result = await api('/api/ocr/positions', { name: 'scan.png', base64: 'AAAA', language: 'German' });
+  // Same shape as lib/elo.mjs: only the trailing /ix or /rest is dropped, the repository stays in the base.
+  assert.equal(calls[0].url, 'http://elo:9090/repository/rest/IXServicePortIF/processOcr');
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].headers.authorization, `Basic ${Buffer.from('Administrator:elo').toString('base64')}`);
+  const sent = JSON.parse(calls[0].body);
+  assert.equal(sent.ocrInfo.recognizeFile.imageData.data, 'AAAA');
+  assert.equal(sent.ocrInfo.recognizeFile.imageData.contentType, '.png');
+  assert.equal(sent.ocrInfo.recognizeFile.outputFormat, 7);
+  assert.deepEqual(sent.ocrInfo.recognizeFile.recognizeLangs, ['German']);
+  // The character stream is read from the same host and turned into words with boxes.
+  assert.equal(calls[1].url, 'http://elo:9090/rest/stream/1');
+  assert.equal(calls[1].headers.authorization, `Basic ${Buffer.from('Administrator:elo').toString('base64')}`);
+  assert.equal(result.characters, 2);
+  assert.deepEqual(result.words.map((w) => w.text), ['AB']);
+  assert.equal(result.width, 1240);
+});
+
+test('S2: a refusing Indexserver is reported, and its message is not swallowed', async () => {
+  const { fetchImpl } = fakeIx({ exception: { message: 'Wrong password ticket=SECRET' } });
+  const api = createApi({ static: true, fetchImpl, settings: () => settings });
+  await assert.rejects(() => api('/api/ocr/positions', { name: 'a.png', base64: 'AA' }), /ELO processOcr failed/);
+});
+
+test('S2: without the direct connection settings the message says how to set them', async () => {
+  const api = createApi({ static: true, fetchImpl: async () => { throw new Error('must not be called'); }, settings: () => ({}) });
+  await assert.rejects(() => api('/api/ocr/positions', { name: 'a.png', base64: 'AA' }),
+    /Set the ELO Indexserver URL, the user and the password in the Direct connection card/);
+});
+
+test('S3: an unavailable endpoint is refused before any request leaves the browser', async () => {
+  let touched = 0;
+  const api = createApi({ static: true, fetchImpl: async () => { touched += 1; }, settings: () => settings });
+  await assert.rejects(() => api('/api/ocr/samples'), (error) => {
+    assert.equal(error.message, unavailableMessage('the reference invoices are on the server disk'));
+    return true;
+  });
+  assert.equal(touched, 0);
+});
+
+test('S4: with the local backend the same calls go to the same paths as before', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => { calls.push({ url: String(url), init }); return { ok: true, status: 200, json: async () => ({ samples: [] }) }; };
+  const api = createApi({ static: false, fetchImpl, settings: () => ({}) });
+  assert.deepEqual(await api('/api/ocr/samples'), { samples: [] });
+  assert.equal(calls[0].url, '/api/ocr/samples');
+  await api('/api/ocr', { name: 'a.pdf', base64: 'AA' });
+  assert.equal(calls[1].url, '/api/ocr');
+  assert.equal(calls[1].init.method, 'POST');
+  assert.equal(calls[1].init.headers['content-type'], 'application/json');
+});
+
+test('the static build is recognised by the GitHub Pages host, and can be forced either way', () => {
+  assert.equal(isStaticMode({ hostname: 'patchamama.github.io', search: '' }), true);
+  assert.equal(isStaticMode({ hostname: 'localhost', search: '' }), false);
+  assert.equal(isStaticMode({ hostname: 'patchamama.github.io', search: '?backend=1' }), false);
+  assert.equal(isStaticMode({ hostname: 'localhost', search: '?backend=static' }), true);
+});
+
+test('S1: the static build holds the files the pages load, vendor included, and no absolute paths', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const site = join(mkdtempSync(join(tmpdir(), 'dx-site-')), 'site');
+  execFileSync(process.execPath, [join(root, 'scripts', 'build-static.mjs'), site], { cwd: root, stdio: 'pipe' });
+  for (const file of ['index.html', 'app.js', 'static-mode.js', 'ocr-parse.mjs', 'style.css', 'finereader.html', '.nojekyll',
+    'vendor/mermaid.js', 'vendor/pdf.mjs', 'vendor/pdf.worker.mjs', 'version.json']) {
+    assert.ok(existsSync(join(site, file)), `${file} is missing from the static build`);
+  }
+  // GitHub Pages serves this from /docxtractor-lab/: an absolute /app.js would resolve to the domain root.
+  for (const page of ['index.html', 'finereader.html']) {
+    const html = readFileSync(join(site, page), 'utf8');
+    assert.ok(!/(src|href)="\/(?!\/)/.test(html), `${page} must not use absolute paths`);
+  }
+  // No server code and no data travel to the static build.
+  assert.ok(!existsSync(join(site, 'server.mjs')), 'the static build must not contain server.mjs');
+  assert.ok(!existsSync(join(site, 'runtime')), 'the static build must not contain runtime data');
+});

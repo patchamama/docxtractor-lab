@@ -1,6 +1,6 @@
 {
   "name": "docxtractor-lab",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Local test bench for ELO DocXtractor and the ELO Textreader.",
@@ -11,6 +11,7 @@
     "start": "node --env-file=.env server.mjs",
     "test": "node --test",
     "samples": "node scripts/make-samples.mjs",
+    "build:static": "node scripts/build-static.mjs",
     "suite": "node scripts/run-suite.mjs",
     "simulator": "node scripts/simulator.mjs"
   },

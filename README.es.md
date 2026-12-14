@@ -162,6 +162,22 @@ El resultado inmediato `lab_analysis_*.json` necesita un pequeño script propio 
 
 > **Atención:** si el mandante también usa ELO Flows, revisa los scripts que dan por hecho que todo lote tiene `$ArchivId`. En nuestras pruebas esto causó un bucle de reinicios del Importer hasta que se protegió (sección 20).
 
+## Build estático en GitHub Pages
+
+Cada push a `main` publica el frontend en <https://patchamama.github.io/docxtractor-lab/> (`.github/workflows/pages.yml`). La misma salida se arma en local con `npm run build:static`, que escribe `_site/` (ignorado por git).
+
+Ese build **no tiene backend ni disco**. La página corre en el navegador y habla directo con el ELO Indexserver que cargues en la tarjeta *Direct connection*; la URL, el usuario y la contraseña quedan en ese navegador (localStorage) y se envían solo a ese Indexserver, con los mismos `POST /rest/IXServicePortIF/<operación>` que hace el servidor.
+
+| Funciona sin backend | Necesita backend |
+|---|---|
+| OCR con posición de caracteres: una llamada `processOcr` con formato de salida 7 y el stream de caracteres | Archivar un documento y esperar el texto completo (lo hace el importador local) |
+| Leer un objeto archivado por id (`checkoutSord`) | Las facturas de referencia, los previews, los logs, las licencias, los archivos de learning, los tours y la documentación: archivos en el disco del servidor |
+| | El simulador, el SQL Server, los reinicios, el encendido de VM y el motor ABBYY: procesos y estado locales |
+
+Todo lo demás lo dice donde estarían sus controles: *Not available in this build: it requires a backend or disk access (motivo)*.
+
+Dos condiciones para las llamadas directas: el navegador tiene que llegar al Indexserver y el Indexserver tiene que permitir este origen (CORS). Un laboratorio detrás de la red del servidor, o sin CORS, rechaza la llamada y la página muestra qué respondió el Indexserver.
+
 ## La app, pestaña por pestaña
 
 La interfaz está en inglés. La cabecera muestra siempre el destino elegido y si `CoordinatorKernel` está en ejecución.
@@ -402,6 +418,7 @@ El navegador nunca recibe una contraseña de este archivo: la aplica el servidor
 | `npm run samples` | Escribe las cinco facturas y su JSON esperado en `samples/` |
 | `npm run suite -- docxtractor textreader elo` | Mide contra la app **en marcha** y los motores reales |
 | `npm run simulator` | Simulador independiente en `http://127.0.0.1:5300/ix-sim`. No carga `.env`: define las variables en la consola |
+| `npm run build:static` | Arma `_site/`, el build estático que se publica en GitHub Pages (sin backend ni datos) |
 
 ## Seguridad
 
