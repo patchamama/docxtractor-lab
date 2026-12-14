@@ -41,3 +41,7 @@ L6 (security note for review): in the static build the Indexserver URL, user and
 L7 (release): the public release v0.3.1 with notes in Spanish and English was published before this feature, on the existing tag. This feature bumps the version to 0.4.0; publishing its own release stays a human decision.
 
 L8 (delivery shape): the work is 789 authored changed lines in two commits, past the ~400-line slice. Boundary as committed: slice 1 = the whole mechanism (shared parser, static module, wiring, build script, workflow, tests) because a module without its wiring does not produce a deployable site; slice 2 = this tracking document. Delivered by pushing the feature branch to `main`, because the Pages workflow only deploys from `main`.
+
+L9 (deploy evidence, 2026-12-14): Pages enabled with `build_type=workflow`; `main` at 129f5c2 deployed by run 49282234513 (build + deploy green). Live checks on https://patchamama.github.io/docxtractor-lab/ without any query flag: `/`, `app.js`, `static-mode.js`, `ocr-parse.mjs`, `vendor/mermaid.js`, `vendor/pdf.mjs` and `version.json` all answer 200; `version.json` says 0.4.0; headless Chrome reads health "Static build: the browser talks straight to the ELO Indexserver", shows the Direct connection card, and reports no page errors and no failed responses. The first run failed in `npm ci` because the version bump broke package-lock.json; fixed in 129f5c2 and pinned by test/versions.test.mjs.
+
+L10 (open): a v0.4.0 release for this feature is prepared but not published; that stays a human decision.
