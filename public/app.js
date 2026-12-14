@@ -36,7 +36,6 @@ const STATIC_UNAVAILABLE = {
   'Test invoices': 'the test invoices are files on the server disk',
   'Viewer': 'the previews are rendered from files on the server disk',
   'Simulator': 'the simulated DocXtractor runs in the local backend',
-  'Workflows': 'the workflow diagrams are built by the local backend',
   'Watcher': 'it watches a folder on the local machine',
   'Compare': 'it compares two runs held by the local backend',
   'Learning': 'the learning files are on the server disk',
@@ -44,7 +43,6 @@ const STATIC_UNAVAILABLE = {
   'Database': 'it connects to the SQL Server from the local backend',
   'License': 'the licence files are on the server disk',
   'Logs': 'the logs are files on the server disk',
-  'Documentation': 'the documentation is read from the server disk',
 };
 
 const list = (value) => [value ?? []].flat();
@@ -149,6 +147,8 @@ function staticOverview(view) {
   const whatWorks = [
     'Textreader: send a file or a sample invoice (archived in ELO, full text and preview waited for), OCR with character positions, and the OCR language list.',
     'ELO / DATEV: send a PDF or TIFF through the IX importer, list objects by mask and read one object by id.',
+    'Workflows: the read-only scan of the repository (storage forms, workflow templates, ribbon buttons).',
+    'Documentation: the guide and the workflow diagrams, shipped with this build.',
   ];
   view.append(directConnectionCard(h, { onSaved: () => { staticVerdict = null; refreshHealth(); } }),
     card('What works in this build',

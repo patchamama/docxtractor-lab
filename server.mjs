@@ -54,6 +54,10 @@ const STATIC = {
   '/style.css': ['public/style.css', 'text/css'],
   // The character stream parser, shared with the browser in the static build.
   '/ocr-parse.mjs': ['public/ocr-parse.mjs', 'text/javascript'],
+  // The repository scan, shared with the browser in the static build (read-only Indexserver work, no Node APIs).
+  '/lib/elo.mjs': ['lib/elo.mjs', 'text/javascript'],
+  '/lib/discovery.mjs': ['lib/discovery.mjs', 'text/javascript'],
+  '/lib/workflow-docs.mjs': ['lib/workflow-docs.mjs', 'text/javascript'],
   '/vendor/pdf.mjs': ['node_modules/pdfjs-dist/build/pdf.min.mjs', 'text/javascript'],
   '/vendor/pdf.worker.mjs': ['node_modules/pdfjs-dist/build/pdf.worker.min.mjs', 'text/javascript'],
   '/vendor/mermaid.js': ['node_modules/mermaid/dist/mermaid.min.js', 'text/javascript'],

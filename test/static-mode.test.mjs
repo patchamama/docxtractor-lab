@@ -52,7 +52,7 @@ test('S3: an option without a backend says it is not available and names what it
   assert.equal(unavailableMessage('the reference invoices are on the server disk'),
     'Not available in this build: it requires a backend or disk access (the reference invoices are on the server disk).');
   assert.equal(classify('/api/ocr/samples').kind, 'unavailable');
-  assert.match(classify('/api/ocr/samples').reason, /disk/);
+  assert.match(classify('/api/ocr/samples').reason, /local backend/);
 });
 
 test('S3: every endpoint the frontend calls is either done in the browser or refused with its own reason', () => {
@@ -104,7 +104,7 @@ test('S3: an unavailable endpoint is refused before any request leaves the brows
   let touched = 0;
   const api = createApi({ static: true, fetchImpl: async () => { touched += 1; }, settings: () => settings });
   await assert.rejects(() => api('/api/ocr/samples'), (error) => {
-    assert.equal(error.message, unavailableMessage('the reference invoices are on the server disk'));
+    assert.equal(error.message, unavailableMessage('the painted reference invoices are built by the local backend (the PDFs ship with this build)'));
     return true;
   });
   assert.equal(touched, 0);
@@ -134,7 +134,8 @@ test('S1: the static build holds the files the pages load, vendor included, and 
   const site = join(mkdtempSync(join(tmpdir(), 'dx-site-')), 'site');
   execFileSync(process.execPath, [join(root, 'scripts', 'build-static.mjs'), site], { cwd: root, stdio: 'pipe' });
   for (const file of ['index.html', 'app.js', 'static-mode.js', 'ocr-parse.mjs', 'style.css', 'finereader.html', '.nojekyll',
-    'vendor/mermaid.js', 'vendor/pdf.mjs', 'vendor/pdf.worker.mjs', 'version.json', 'samples/index.json']) {
+    'vendor/mermaid.js', 'vendor/pdf.mjs', 'vendor/pdf.worker.mjs', 'version.json', 'samples/index.json',
+    'docs/docxtractor.es.md', 'docs/workflows.en.md', 'lib/elo.mjs', 'lib/discovery.mjs', 'lib/workflow-docs.mjs']) {
     assert.ok(existsSync(join(site, file)), `${file} is missing from the static build`);
   }
   // GitHub Pages serves this from /docxtractor-lab/: an absolute /app.js would resolve to the domain root.
@@ -157,7 +158,11 @@ function stubIx() {
       if (body.findInfo?.findChildren?.parentId === '100') return { sords: [{ id: '101', name: 'Textreader', type: 1 }] };
       return { sords: [{ id: '900', name: 'Beleg 1', maskName: 'Beleg', parentId: '100', objKeys: [{ name: 'DX_STATUS', data: ['Done'] }, { name: 'DX_DOC_CLASS', data: ['Invoice'] }] }] };
     }
-    if (op === 'createSord' || op === 'createDoc') return { sord: { name: '', type: 1, path: 'p1', objKeys: [] } };
+    if (op === 'createSord') return { sord: { name: '', type: 1, path: 'p1', objKeys: [] }, maskNames: [{ id: 1, name: 'Beleg' }] };
+    if (op === 'createDoc') return { sord: { name: '', type: 1, path: 'p1', objKeys: [] } };
+    if (op === 'checkoutDocMask') return { lines: [{ key: 'DX_STATUS' }, { key: 'OTHER' }], details: { documentMask: true, folderMask: false } };
+    if (op === 'findFirstWorkflows') return { workflows: [{ id: 'w1', name: 'Invoice workflow' }] };
+    if (op === 'checkoutWorkFlow') return { name: 'Invoice workflow', nodes: [{ name: 'Ocr step', properties: 'processOcr' }], matrix: { assocs: [] } };
     if (op === 'checkinSord') return '777';
     if (op === 'checkinDocBegin') return { docs: [{ url: 'http://elo:9090/rest/dm/1' }] };
     if (op === 'checkinDocEnd') return { objId: '888' };
@@ -290,4 +295,32 @@ test('S3: every endpoint state reads as a sentence, with its reason', () => {
   assert.equal(statusText({ state: 'unconfigured' }), 'not configured');
   assert.equal(statusText(), 'not checked yet');
   assert.deepEqual([statusKind({ state: 'ok' }), statusKind({ state: 'failed' }), statusKind({ state: 'unreachable' }), statusKind({ state: 'derived' })], ['ok', 'warn', 'bad', 'hint']);
+});
+
+
+test('S1: the guide and the workflow diagrams are read from the files shipped with the build', async () => {
+  const requested = [];
+  const api = createApi({
+    static: true,
+    fetchImpl: async (url) => { requested.push(String(url)); return { ok: true, status: 200, text: async () => `# ${String(url)}` }; },
+    settings: () => settings,
+  });
+  assert.deepEqual(await api('/api/doc?lang=es&doc=workflows'), { lang: 'es', markdown: '# docs/workflows.es.md' });
+  // Unknown languages and documents fall back the same way the server does.
+  assert.deepEqual(await api('/api/doc?lang=fr&doc=other'), { lang: 'en', markdown: '# docs/docxtractor.en.md' });
+  assert.deepEqual(requested, ['docs/workflows.es.md', 'docs/docxtractor.en.md']);
+
+  const missing = createApi({ static: true, fetchImpl: async () => ({ ok: false, status: 404, text: async () => '' }), settings: () => settings });
+  await assert.rejects(() => missing('/api/doc?doc=workflows'), /is not in this build \(HTTP 404\)/);
+});
+
+test('S1: the Workflows tab scans the repository from the browser with the same module as the server', async () => {
+  const { ops, api } = stubIx();
+  const scan = await api('/api/elo/integration');
+  assert.deepEqual(ops.map((o) => o.op).slice(0, 4), ['createSord', 'checkoutDocMask', 'findFirstWorkflows', 'checkoutWorkFlow']);
+  assert.deepEqual(scan.scanned, { forms: 1, workflowTemplates: 1, buttons: 0 });
+  assert.deepEqual(scan.forms, [{ id: 1, name: 'Beleg', fields: ['DX_STATUS'], forDocuments: true, forFolders: false }]);
+  assert.equal(scan.workflows[0].name, 'Invoice workflow');
+  assert.deepEqual(scan.workflows[0].dxNodes.map((n) => n.role), ['OCR']);
+  assert.ok(scan.workflows[0].diagram.length > 0, 'the diagram must be built in the browser');
 });

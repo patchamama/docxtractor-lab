@@ -20,6 +20,12 @@ await rm(OUT, { recursive: true, force: true });
 await mkdir(OUT, { recursive: true });
 await cp(join(ROOT, 'public'), OUT, { recursive: true });
 for (const [from, to] of VENDOR) await cp(join(ROOT, from), join(OUT, to));
+// The guide and the workflow diagrams are markdown files in the repository.
+await cp(join(ROOT, 'docs'), join(OUT, 'docs'), { recursive: true });
+// The repository scan runs in the browser: the same modules the server uses, and only those (no server code).
+await mkdir(join(OUT, 'lib'), { recursive: true });
+for (const file of ['elo.mjs', 'discovery.mjs', 'workflow-docs.mjs']) await cp(join(ROOT, 'lib', file), join(OUT, 'lib', file));
+
 // The sample invoices are repository files, so the static page can send them to the Textreader.
 const sampleFiles = (await readdir(join(ROOT, 'samples'))).filter((f) => f.endsWith('.pdf')).sort();
 await mkdir(join(OUT, 'samples'), { recursive: true });

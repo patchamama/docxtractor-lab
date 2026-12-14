@@ -193,6 +193,8 @@ That build has **no backend and no disk**. The page runs in the browser and talk
 | Textreader: send a file or a sample invoice (archived in ELO, full text and preview waited for) | Previews and file reads from the server disk, logs, licences, learning files, tours and documentation |
 | Textreader: OCR with character positions, and the OCR language list | The simulator, the SQL Server, restarts, VM power and the ABBYY engine: local processes and state |
 | ELO / DATEV: send a PDF or TIFF through the IX importer, list objects by mask, read one object by id | The exchange-folder channel and the guided tour |
+| Workflows: the read-only scan of the repository (storage forms, workflow templates, ribbon buttons) | The Watcher: it watches a folder on the local machine |
+| Documentation: the guide and the workflow diagrams, shipped as markdown with the build | The Word/HTML/Markdown export and the painted reference invoices |
 |  | The five painted reference invoices (`/api/ocr/samples`) and the Word/HTML/Markdown export |
 
 Everything else says so where its controls would be: *Not available in this build: it requires a backend or disk access (reason)*.

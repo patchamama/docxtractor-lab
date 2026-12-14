@@ -175,6 +175,8 @@ Ese build **no tiene backend ni disco**. La página corre en el navegador y habl
 | Textreader: enviar un archivo o una factura de ejemplo (se archiva en ELO y se espera el texto completo y el preview) | Previews y lecturas de archivos del disco del servidor, logs, licencias, learning, tours y documentación |
 | Textreader: OCR con posición de caracteres y la lista de idiomas de OCR | El simulador, el SQL Server, los reinicios, el encendido de VM y el motor ABBYY: procesos y estado locales |
 | ELO / DATEV: enviar un PDF o TIFF por el IX importer, listar objetos por máscara y leer un objeto por id | El canal de carpeta de intercambio y el tour guiado |
+| Workflows: el escaneo de solo lectura del repositorio (formularios, plantillas de workflow, botones de ribbon) | El Watcher: vigila una carpeta de la máquina local |
+| Documentation: la guía y los diagramas de workflow, que viajan como markdown con el build | La exportación a Word/HTML/Markdown y las facturas de referencia pintadas |
 |  | Las cinco facturas de referencia pintadas (`/api/ocr/samples`) y la exportación a Word/HTML/Markdown |
 
 Todo lo demás lo dice donde estarían sus controles: *Not available in this build: it requires a backend or disk access (motivo)*.

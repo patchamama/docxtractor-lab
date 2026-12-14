@@ -3,6 +3,16 @@
 // other option refuses with a message that names what it would need, instead of failing later in a broken panel.
 import { isEmptyBox, parseCharPositions, wordsFromChars } from './ocr-parse.mjs';
 
+// The repository scan is read-only Indexserver work with no Node APIs, so the browser runs the same module the server
+// uses. Its path is resolved from this file: on the server it lives in ../lib, and the static build publishes it under
+// lib/ next to the page (GitHub Pages serves the site from /docxtractor-lab/, where ".." would leave the site). It is
+// loaded when the Workflows tab is used, so the rest of the page never waits for it.
+let discoveryModule = null;
+const loadDiscovery = () => {
+  discoveryModule ??= import(new URL(typeof document === 'undefined' ? '../lib/discovery.mjs' : 'lib/discovery.mjs', import.meta.url).href);
+  return discoveryModule;
+};
+
 export const UNAVAILABLE_MESSAGE = 'Not available in this build: it requires a backend or disk access';
 export const SETTINGS_KEY = 'docxtractor-lab.direct';
 export const SETTINGS_HINT = 'Set the ELO Indexserver URL, the user and the password in the Direct connection card first';
@@ -23,7 +33,6 @@ const NEEDS = {
   '/api/browse': 'it browses the disk of the local machine',
   '/api/vm/power': 'it powers a machine on through a local script',
   '/api/elo/connect': 'the connection is held by the local server',
-  '/api/elo/integration': 'the DataView configuration is read by the local Indexserver client',
   '/api/elo/restart': 'it restarts a local process',
   '/api/send': 'the ELO importer runs in the local backend',
   '/api/watch': 'it watches a folder on the local machine',
@@ -31,7 +40,7 @@ const NEEDS = {
   '/api/file': 'the file is read from the server disk',
   '/api/capture': 'the captures are files on the server disk',
   '/api/captures': 'the captures are files on the server disk',
-  '/api/samples': 'the test invoices and vendors are files on the server disk',
+  '/api/samples': 'the XML and ZUGFeRD variants are built by the local backend (the PDFs ship with this build)',
   '/api/generate': 'the generated files are written to the server disk',
   '/api/preview': 'the preview is rendered from files on the server disk',
   '/api/open-folder': 'it opens a folder on the server disk',
@@ -42,7 +51,6 @@ const NEEDS = {
   '/api/license/install': 'it writes the licence to the server disk',
   '/api/restart': 'it restarts a local process',
   '/api/db': 'it connects to the SQL Server from the local backend',
-  '/api/doc': 'the documentation is read from the server disk',
   '/api/learn/options': 'the learning files are on the server disk',
   '/api/learn/backups': 'the learning backups are on the server disk',
   '/api/learn/invoice': 'the learning invoices are on the server disk',
@@ -51,7 +59,7 @@ const NEEDS = {
   '/api/learn/teach': 'it writes the learning files to the server disk',
   '/api/learn/forget': 'it deletes learning files on the server disk',
   '/api/learn/restore': 'it restores learning files on the server disk',
-  '/api/ocr/samples': 'the reference invoices are on the server disk',
+  '/api/ocr/samples': 'the painted reference invoices are built by the local backend (the PDFs ship with this build)',
   '/api/ocr/export': 'Word, HTML and Markdown are built by the local backend',
   '/api/ocr/direct': 'the ABBYY engine is started as a local process',
   '/api/finereader/status': 'the FineReader engine is looked for on the server disk',
@@ -416,14 +424,27 @@ async function findByMask(ix, maskName, max = 30) {
   }));
 }
 
+// The guide and the workflow diagrams are markdown files in the repository, shipped with the static build.
+async function readDoc(path, fetchImpl = (...args) => fetch(...args)) {
+  const query = new URLSearchParams(path.split('?')[1] ?? '');
+  const lang = ['en', 'es', 'de'].includes(query.get('lang')) ? query.get('lang') : 'en';
+  const name = query.get('doc') === 'workflows' ? 'workflows' : 'docxtractor';
+  const response = await fetchImpl(`docs/${name}.${lang}.md`);
+  if (!response.ok) throw new Error(`The ${name} document (${lang}) is not in this build (HTTP ${response.status})`);
+  return { lang, markdown: await response.text() };
+}
+
 // What the browser does itself, keyed by the path the frontend already calls.
+// The Indexserver client is built only when a handler needs it: reading the shipped documents needs no credentials.
 const DIRECT = {
-  '/api/ocr/positions': (path, body, ix) => ocrPositions(ix, body ?? {}),
-  '/api/ocr/languages': (path, body, ix) => ix.call('processOcr', { ocrInfo: { queryLanguages: {} } }),
-  '/api/ocr': async (path, body, ix) => ({ ...(await textreaderExtract(ix, body ?? {})), trace: ix.trace }),
-  '/api/elo/object': (path, body, ix) => readObject(ix, new URLSearchParams(path.split('?')[1] ?? '').get('id')),
-  '/api/elo/queue': async (path, body, ix) => ({ objects: await findByMask(ix, new URLSearchParams(path.split('?')[1] ?? '').get('mask') || 'Beleg', 30) }),
-  '/api/elo/send': async (path, body, ix) => ({ ...(await sendViaIxImporter(ix, body ?? {})), trace: ix.trace }),
+  '/api/doc': (path, body, getIx, fetchImpl) => readDoc(path, fetchImpl),
+  '/api/elo/integration': async (path, body, getIx) => (await loadDiscovery()).discoverIntegration(getIx()),
+  '/api/ocr/positions': (path, body, getIx) => ocrPositions(getIx(), body ?? {}),
+  '/api/ocr/languages': (path, body, getIx) => getIx().call('processOcr', { ocrInfo: { queryLanguages: {} } }),
+  '/api/ocr': async (path, body, getIx) => { const ix = getIx(); return { ...(await textreaderExtract(ix, body ?? {})), trace: ix.trace }; },
+  '/api/elo/object': (path, body, getIx) => readObject(getIx(), new URLSearchParams(path.split('?')[1] ?? '').get('id')),
+  '/api/elo/queue': async (path, body, getIx) => ({ objects: await findByMask(getIx(), new URLSearchParams(path.split('?')[1] ?? '').get('mask') || 'Beleg', 30) }),
+  '/api/elo/send': async (path, body, getIx) => { const ix = getIx(); return { ...(await sendViaIxImporter(ix, body ?? {})), trace: ix.trace }; },
 };
 
 async function localCall(fetchImpl, path, body) {
@@ -441,7 +462,7 @@ export function createApi({ static: isStatic = isStaticMode(), fetchImpl = (...a
     const direct = DIRECT[base];
     if (!direct) throw new Error(unavailableMessage(NEEDS[base] ?? 'the local backend'));
     const values = typeof settings === 'function' ? settings() : settings;
-    return direct(path, body, createIx(values, fetchImpl));
+    return direct(path, body, () => createIx(values, fetchImpl), fetchImpl);
   };
 }
 
