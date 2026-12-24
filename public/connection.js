@@ -22,7 +22,7 @@ export function connectionCards({ h, api, card, field, table, busy, onSelected }
   let autoDone = false;
 
   const same = (a, b) => a && b && a.type === b.type && a.name === b.name;
-  const describe = (m) => (m.type === 'local' ? `this computer (${m.name})` : `the VM ${m.name}`);
+  const describe = (m) => (m.type === 'docker' ? 'this Docker installation' : m.type === 'local' ? `this computer (${m.name})` : `the VM ${m.name}`);
 
   // ---------------------------------------------------------------- 1. Machine
   async function loadMachines() {
@@ -34,14 +34,26 @@ export function connectionCards({ h, api, card, field, table, busy, onSelected }
         table(['', 'Machine', 'Type', 'State', 'Power'], rows.map((t) => [
           h('input', { type: 'radio', name: 'machine', checked: same(machine, t), disabled: t.state !== 'Running', onchange: () => choose(t) }),
           t.selected ? h('b', {}, `${t.name} (in use)`) : t.name,
-          t.type === 'local' ? 'this computer' : 'Hyper-V VM',
+          { local: 'this computer', docker: 'Docker containers', vm: 'Hyper-V VM' }[t.type],
           h('span', { class: t.state === 'Running' ? 'ok' : 'warn' }, t.state),
           t.type === 'vm' ? power(t) : '',
         ])),
-        ...(data.hyperVError ? [h('p', { class: 'warn' }, `Hyper-V: ${data.hyperVError}`)] : []));
+        ...(data.hyperVError ? [h('p', { class: 'warn' }, `Hyper-V: ${data.hyperVError}`)] : []),
+        h('p', { class: 'hint' }, `Read at ${new Date().toLocaleTimeString()}: ${rows.length} machine${rows.length === 1 ? '' : 's'}, ${rows.filter((t) => t.state === 'Running').length} running.`));
       if (machine && !probe) showLogin(rows.find((t) => same(t, machine)) ?? machine);
       if (!autoDone) { autoDone = true; autoScan(rows); }
     }, 'Listing this computer and the Hyper-V VMs...');
+  }
+
+  // Forgets what was read before, so that a VM started or changed meanwhile is looked into again.
+  function refresh() {
+    touched = false;
+    autoDone = false;
+    machine = probe = eloMachine = eloProbe = null;
+    for (const box of [login, inside, folders, eloBox]) box.replaceChildren();
+    showLinks();
+    summarize().catch(() => {});
+    loadMachines();
   }
 
   function power(t) {
@@ -79,8 +91,8 @@ export function connectionCards({ h, api, card, field, table, busy, onSelected }
   }
 
   function showLogin(t) {
-    if (t.type === 'local') {
-      login.replaceChildren(h('p', { class: 'hint' }, 'This computer needs no password.'),
+    if (t.type !== 'vm') {
+      login.replaceChildren(h('p', { class: 'hint' }, t.type === 'docker' ? 'The containers of this installation need no password here: it was set by the installer.' : 'This computer needs no password.'),
         h('button', { class: 'primary', onclick: () => look({}) }, 'Look for DocXtractor and ELO here'));
       return;
     }
@@ -114,7 +126,7 @@ export function connectionCards({ h, api, card, field, table, busy, onSelected }
   // ---------------------------------------------------------------- Automatic choice
   // Looks into every running machine whose credentials are known, then picks the only candidate.
   async function autoScan(rows) {
-    const candidates = rows.filter((t) => t.state === 'Running' && (t.type === 'local' || t.suggestedUser || t.credentialsKept));
+    const candidates = rows.filter((t) => t.state === 'Running' && (t.type !== 'vm' || t.suggestedUser || t.credentialsKept));
     const withoutAccount = rows.filter((t) => t.state === 'Running' && !candidates.includes(t));
     if (!candidates.length) return;
     const scans = [];
@@ -155,6 +167,8 @@ export function connectionCards({ h, api, card, field, table, busy, onSelected }
       showLinks();
       await showElo(eloScan.probe, eloScan.machine, true);
     }
+    // The Docker installation always has its ELO step filled in, even if the Textreader did not answer.
+    if (!eloScan && !touched && chosen?.machine.type === 'docker') await showElo(chosen.probe, chosen.machine, true);
     loadMachines();
   }
 
@@ -168,7 +182,9 @@ export function connectionCards({ h, api, card, field, table, busy, onSelected }
             h('button', { class: 'primary', onclick: () => select(i.path) }, 'Use'), i.path, list(i.subsystems).filter((s) => s !== 'System').join(', '), i.coordinator ?? '',
           ])))
         : h('p', { class: 'warn' }, 'No DocXtractor installation was found in any drive. Choose its folder:'),
-      h('p', {}, h('button', { onclick: () => { touched = true; browse(''); } }, found.length ? 'Choose another folder...' : 'Choose the folder...')));
+      machine.type === 'docker'
+        ? h('p', { class: 'hint' }, 'This folder lives in the volume of the lab container. It has the Exchange folder of every subsystem and is set by the installation.')
+        : h('p', {}, h('button', { onclick: () => { touched = true; browse(''); } }, found.length ? 'Choose another folder...' : 'Choose the folder...')));
     // Nothing found: the folder window opens by itself, as the user asked.
     if (offerBrowser && !found.length && !touched) { touched = true; browse(''); }
   }
@@ -227,7 +243,8 @@ export function connectionCards({ h, api, card, field, table, busy, onSelected }
     const proposals = [p.suggestedEloUrl, ...list(elo.ixRepositories).filter(plainRepository).flatMap((repository) => addresses.filter(plainAddress).map((address) => `http://${address}:9090/${repository}`))].filter(Boolean);
     const url = h('input', { value: proposals[0] ?? config.eloUrl ?? '', list: 'elo-urls' });
     const user = h('input', { value: config.eloUser ?? '' });
-    const password = h('input', { type: 'password', autocomplete: 'new-password' });
+    const preset = m.type === 'docker' && config.eloReady;
+    const password = h('input', { type: 'password', autocomplete: 'new-password', placeholder: preset ? 'set by the installation' : '' });
     const suggested = p.suggestedEloUser ? h('input', { type: 'checkbox', checked: true }) : null;
     const sync = () => { user.disabled = password.disabled = Boolean(suggested?.checked); };
     suggested?.addEventListener('change', sync);
@@ -250,7 +267,7 @@ export function connectionCards({ h, api, card, field, table, busy, onSelected }
       h('div', { class: 'row' }, field('Indexserver URL', url), field('ELO user', user), field('Password', password), h('button', { class: 'primary', onclick: () => test() }, 'Test and use')),
       result,
       config.eloReady ? h('p', { class: 'hint' }, `Currently configured: ${config.eloUrl} as ${config.eloUser}.`) : h('p', { class: 'hint' }, 'No ELO is configured yet.'));
-    if (automatic && !touched && suggested && url.value) await test(true);
+    if (automatic && !touched && (suggested || preset) && url.value) await test(true);
   }
 
   // ---------------------------------------------------------------- 4. Web applications
@@ -279,9 +296,21 @@ export function connectionCards({ h, api, card, field, table, busy, onSelected }
       ` · DocXtractor in ${config.dxRoot} · ELO `, config.eloReady ? h('b', {}, `${config.eloUrl} (${config.eloUser})`) : h('span', { class: 'warn' }, 'not configured')));
   }
 
+  const parameters = h('div');
+  api('/api/config').then((config) => {
+    if (config.mode !== 'docker') return;
+    const set = (value) => (value ? 'set by the installation' : 'not set');
+    parameters.replaceChildren(card('Parameters of this Docker installation', table(['Parameter', 'Value'], [
+      ['DocXtractor folder', config.dxRoot],
+      ['ELO Indexserver URL', config.eloUrl || 'not set'], ['ELO user', config.eloUser || 'not set'], ['ELO password', set(config.eloReady)],
+      ['SQL Server', config.dbServer], ['SQL login', config.dbUser || 'not set'], ['SQL password', set(config.dbPasswordSet)],
+    ])));
+  }).catch(() => {});
+
   const cards = [
+    parameters,
     card('1. Machine', h('p', { class: 'hint' }, 'DocXtractor and the Textreader can run on this computer or inside a Hyper-V VM. Pick one that is running, or start another one. When only one machine has DocXtractor, or only one has the Textreader with ELO, it is chosen for you.'),
-      h('p', {}, h('button', { onclick: loadMachines }, 'Refresh the list')), machines, login, inside),
+      h('p', {}, h('button', { onclick: refresh }, 'Refresh the list')), machines, login, inside),
     card('2. DocXtractor folder', folders),
     card('3. ELO and Textreader', eloBox),
     card('4. Web applications', linksBox),

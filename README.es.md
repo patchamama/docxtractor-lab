@@ -1,5 +1,7 @@
 # DocXtractor Lab
 
+**Probalo en línea (sin instalar, sin backend):** <https://patchamama.github.io/docxtractor-lab/> — la página habla directo con tu ELO Indexserver. Qué corre ahí y qué necesita el backend local: [Build estático en GitHub Pages](#build-estático-en-github-pages).
+
 [English](README.md) | **Español** | [Deutsch](README.de.md)
 
 ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A522.5-339933?logo=nodedotjs&logoColor=white)
@@ -161,6 +163,46 @@ El canal Exchange solo funciona si el mandante lo tiene:
 El resultado inmediato `lab_analysis_*.json` necesita un pequeño script propio en el mandante. **La app no lo instala.** Sin él, los resultados llegan solo por `export.xml` (tras verificar) o por ELO. Ver la sección 12 de la [documentación completa](docs/docxtractor.es.md).
 
 > **Atención:** si el mandante también usa ELO Flows, revisa los scripts que dan por hecho que todo lote tiene `$ArchivId`. En nuestras pruebas esto causó un bucle de reinicios del Importer hasta que se protegió (sección 20).
+
+## Build estático en GitHub Pages
+
+Cada push a `main` publica el frontend en <https://patchamama.github.io/docxtractor-lab/> (`.github/workflows/pages.yml`). La misma salida se arma en local con `npm run build:static`, que escribe `_site/` (ignorado por git).
+
+Ese build **no tiene backend ni disco**. La página corre en el navegador y habla directo con el ELO Indexserver que cargues en la tarjeta *Direct connection*; la URL, el usuario y la contraseña quedan en ese navegador (localStorage) y se envían solo a ese Indexserver, con los mismos `POST /rest/IXServicePortIF/<operación>` que hace el servidor.
+
+| Funciona sin backend | Necesita backend |
+|---|---|
+| Textreader: enviar un archivo o una factura de ejemplo (se archiva en ELO y se espera el texto completo y el preview) | Previews y lecturas de archivos del disco del servidor, logs, licencias, learning, tours y documentación |
+| Textreader: OCR con posición de caracteres y la lista de idiomas de OCR | El simulador, el SQL Server, los reinicios, el encendido de VM y el motor ABBYY: procesos y estado locales |
+| ELO / DATEV: enviar un PDF o TIFF por el IX importer, listar objetos por máscara y leer un objeto por id | El canal de carpeta de intercambio y el tour guiado |
+| Workflows: el escaneo de solo lectura del repositorio (formularios, plantillas de workflow, botones de ribbon) | El Watcher: vigila una carpeta de la máquina local |
+| Documentation: la guía y los diagramas de workflow, que viajan como markdown con el build | La exportación a Word/HTML/Markdown y las facturas de referencia pintadas |
+| Exchange folder: la request Standard XML Import (stack id, nombres de archivo, `import.xml`) armada en la página | Escribir ese stack en la carpeta de intercambio, vigilarlo y leer sus logs |
+| Database: abre el cliente SQL web que configures (CloudBeaver, Adminer, ...) | Leer las tablas acá: un navegador no tiene sockets TCP y ni SQL Server ni PostgreSQL hablan HTTP |
+|  | Las cinco facturas de referencia pintadas (`/api/ocr/samples`) y la exportación a Word/HTML/Markdown |
+
+Todo lo demás lo dice donde estarían sus controles: *Not available in this build: it requires a backend or disk access (motivo)*.
+
+Dos condiciones para las llamadas directas: el navegador tiene que llegar al Indexserver y el Indexserver tiene que permitir este origen (CORS). Un laboratorio detrás de la red del servidor, o sin CORS, rechaza la llamada y la página muestra qué respondió el Indexserver.
+
+### La versión del encabezado
+
+Se deriva de git, nunca se escribe a mano: el tag más cercano nombra el release, los commits que le siguen agregan `+N` y el id del commit va en el tooltip (`git describe --tags --always`). Tageá el release antes del push que despliega y el encabezado muestra la versión limpia; no hay que editar ningún archivo y no se puede quedar vieja. `npm run build:static` escribe el mismo registro en `version.json`.
+
+### Endpoints que llama el build estático
+
+La tarjeta *Direct connection* lista cada endpoint que usa la página, con su URL, para qué sirve y su estado:
+
+| Endpoint | URL | Cómo se detecta |
+|---|---|---|
+| ELO Indexserver (REST) | se escribe ahí: `http://host:9090/ix-Repository` | `processOcr {queryLanguages:{}}` |
+| Textreader | a través del Indexserver | la misma llamada: es el Indexserver el que maneja al Textreader |
+| Document manager (subida) | la URL que devuelve `checkinDocBegin` | derivada de la URL del Indexserver |
+| Streams (texto, preview, posiciones) | las URL que devuelven `checkoutDoc` y `processOcr` | derivadas de la URL del Indexserver |
+
+**Check endpoints** informa cuatro estados: *not configured*, *no answer* (red o CORS, con el mensaje del navegador), *the Indexserver answers, this one failed* (la operación de OCR o los permisos, con el mensaje del Indexserver) y *answers* (con la latencia y la cantidad de idiomas de OCR). El encabezado de la página muestra los mismos dos veredictos en corto.
+
+Solo se puede escribir la URL del Indexserver, porque es el único endpoint al que habla esta página: el Textreader no tiene una API HTTP usable propia (ver el FAQ) y las otras dos URL las entrega el Indexserver para cada trabajo.
 
 ## La app, pestaña por pestaña
 
@@ -406,6 +448,7 @@ El navegador nunca recibe una contraseña de este archivo: la aplica el servidor
 | `npm run samples` | Escribe las cinco facturas y su JSON esperado en `samples/` |
 | `npm run suite -- docxtractor textreader elo` | Mide contra la app **en marcha** y los motores reales |
 | `npm run simulator` | Simulador independiente en `http://127.0.0.1:5300/ix-sim`. No carga `.env`: define las variables en la consola |
+| `npm run build:static` | Arma `_site/`, el build estático que se publica en GitHub Pages (sin backend ni datos) |
 
 ## Seguridad
 
@@ -656,6 +699,10 @@ curl -s -u "$AUTH" "$IX/rest/$U" -o positions.xml   # UTF-16 XML; the stream can
 Cada comando se ejecutó contra ELO; el tab Textreader muestra el mismo bloque.
 
 **Conversión directa con ABBYY FineReader (Word, HTML, RTF, Excel, ODT, texto).** El tab Textreader tiene una tarjeta *Direct conversion with ABBYY FineReader*: elegís un PDF o una imagen, el idioma y los formatos, y el lab arranca el **ABBYY FineReader Engine que ELO instaló para su Textreader, en la máquina elegida en la pestaña Connection**. Un pequeño programa Java (`scripts/abbyy/Convert.java`), enviado por la acción `ps/actions/abbyy-convert.ps1`, arranca el motor en su sitio con la propia clase de licencia de ELO, convierte, devuelve los archivos y borra sus carpetas temporales. **El motor y la licencia no forman parte de este repositorio** (son software de terceros y una licencia OEM de ELO, y el repositorio está publicado): se leen donde ELO los instaló (`C:\ELO\...`). Necesita una máquina con ELO y su Textreader instalados (no el simulador). **Probado** en la VM de pruebas: una factura de una página dio DOCX, HTML, RTF y TXT en unos 60 s (40 s de ellos cargando el motor), y una factura de 12 líneas un DOCX con una tabla de 18 filas. Es el resultado real de ABBYY, más fiel que la reconstrucción propia del lab (*Convert to Word, HTML and Markdown*), que funciona en cualquier máquina y no necesita licencia.
+
+La tarjeta del tab Textreader ofrece los mismos motores y formatos que `/finereader.html`: la copia local en `vendor-abbyy` (elegida primero si existe) o el motor de la máquina con ELO, y también Markdown. **Probado** con la copia local: un PDF en inglés de tres páginas (23 s, todas las páginas, una línea divisoria entre páginas en el Markdown) y un PDF alemán escaneado sin capa de texto (8 s).
+
+**¿A qué subsistemas puedo enviar en la pestaña Exchange folder?** La lista se lee de la máquina elegida. Un subsistema sin el smartBlock `StdXmlImport` aparece pero no se puede elegir, porque su importador nunca lee la carpeta Exchange. Si la máquina no responde, solo se ofrecen `Invoice` y `Order`: esos dos están probados; los demás **no se han probado**.
 
 **Probarlo por separado: `start_finereader.bat` / `start_finereader.sh`.** Arrancan el lab (a través de `start.bat` / `start.sh`) y abren `/finereader.html`: subís PDF o imágenes, elegís el motor, marcás Word, HTML y Markdown (y RTF, Excel, ODT, texto) y descargás los resultados, con vista previa del Markdown y del HTML. El motor es **una copia local** en la carpeta `vendor-abbyy` o **una máquina con ELO** (botón *Check this machine*). `vendor-abbyy` está ignorada por git y no debe subirse nunca: se crea con `powershell -ExecutionPolicy Bypass -File scripts\abbyy\copy-engine.ps1 [-VmName 'Contelo 25']` (unos 2 GB: el motor, los jar del OCR worker de ELO con los datos de licencia y el Java de ELO, copiados de una máquina con ELO). **Probado** con la copia en el PC que ejecuta el lab: de 12 a 30 s por PDF, sin ninguna VM en marcha. El Markdown no es un formato de ABBYY: se escribe desde su export XML (líneas y tablas; **probado**: una factura de 12 líneas salió como tabla Markdown; una tabla que empieza con datos recibe una fila de cabecera vacía, y las filas con celdas combinadas pasan a líneas de texto). La copia local y Hyper-V necesitan Windows; `start_finereader.sh` también arranca la página en otros sistemas, pero entonces solo se puede usar una máquina alcanzable desde allí (**no probado** en Linux ni macOS).
 

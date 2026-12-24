@@ -10,7 +10,7 @@ export async function learningTab(view, { h, api, card, field, table, busy, code
   const [options, config] = await Promise.all([api('/api/learn/options'), api('/api/config')]);
   const server = h('input', { value: config.dbServer });
   const user = h('input', { value: config.dbUser });
-  const password = h('input', { type: 'password', placeholder: config.dbPasswordSet ? 'stored in .env' : '' });
+  const password = h('input', { type: 'password', placeholder: config.dbPasswordSet ? (config.mode === 'docker' ? 'set by the installation' : 'stored in .env') : '' });
   const database = h('input', { value: options.database });
   const vendor = h('select', {}, options.vendors.map((v) => h('option', { value: v.id }, v.label)));
   const number = h('input', { value: `LRN-${Date.now() % 1_000_000}` });

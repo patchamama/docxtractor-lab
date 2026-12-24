@@ -1,6 +1,8 @@
 // The FineReader page: upload PDFs (or images) and download them as Word, HTML, Markdown and more, converted by the
 // ABBYY FineReader Engine, either from a local copy (vendor-abbyy) or from a machine with ELO installed.
 import { waiting } from './wait.js';
+import { DIRECT_FORMATS as FORMATS, mediaTypeOf } from './choices.js';
+import { createApi, isStaticMode, unavailableMessage } from './static-mode.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
 function h(tag, props = {}, ...children) {
@@ -13,22 +15,9 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
-async function api(path, body) {
-  const response = await fetch(path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
-  return data;
-}
+// Same helper as the main page: with the backend it calls /api, without it the static module refuses with the reason.
+const api = createApi({ static: isStaticMode() });
 
-const FORMATS = [
-  ['docx', 'Word (.docx)', true, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-  ['html', 'HTML', true, 'text/html'],
-  ['md', 'Markdown (.md)', true, 'text/markdown'],
-  ['rtf', 'RTF', false, 'application/rtf'],
-  ['xlsx', 'Excel (.xlsx)', false, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
-  ['odt', 'OpenDocument (.odt)', false, 'application/vnd.oasis.opendocument.text'],
-  ['txt', 'Text (.txt)', false, 'text/plain'],
-];
 // The shared label style stacks a label above its field: radios and checkboxes sit beside their text.
 const INLINE = 'flex-direction:row;align-items:center;gap:6px';
 const LANGUAGES = ['German', 'English', 'French', 'Spanish', 'Italian'];
@@ -44,21 +33,27 @@ const bytesOf = (base64) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)
 const decodeUtf8 = (base64) => new TextDecoder('utf-8').decode(bytesOf(base64));
 
 function save(file, baseName) {
-  const type = FORMATS.find(([id]) => id === file.format)?.[3] ?? 'application/octet-stream';
-  const link = h('a', { href: URL.createObjectURL(new Blob([bytesOf(file.base64)], { type })), download: `${baseName}.${file.format}` });
+  const link = h('a', { href: URL.createObjectURL(new Blob([bytesOf(file.base64)], { type: mediaTypeOf(file.format) })), download: `${baseName}.${file.format}` });
   link.click();
   URL.revokeObjectURL(link.href);
 }
 
 async function main() {
   const view = document.getElementById('view');
+  // The whole page is about an engine on a machine: there is nothing to do without the backend.
+  if (isStaticMode()) {
+    view.append(h('section', { class: 'card' }, h('h2', {}, 'ABBYY FineReader'),
+      h('p', { class: 'warn' }, unavailableMessage('the ABBYY engine is started as a local process')),
+      h('p', { class: 'hint' }, 'Run the lab locally (npm start) to convert documents: the engine and its licence stay on that machine.')));
+    return;
+  }
   const status = await api('/api/finereader/status');
   const targets = await api('/api/targets').catch(() => ({ targets: [], hyperVError: 'This computer cannot list machines' }));
 
   // ---- 1. The engine
   const copy = status.localCopy;
   const engineChoice = h('input', { type: 'radio', name: 'engine', value: 'copy', checked: copy.available, disabled: !copy.available });
-  const machineChoice = h('input', { type: 'radio', name: 'engine', value: 'machine', checked: !copy.available });
+  const machineChoice = h('input', { type: 'radio', name: 'engine', value: 'machine', checked: !copy.available && !status.unavailable, disabled: Boolean(status.unavailable) });
   const machines = targets.targets.filter((t) => t.type === 'vm' || t.type === 'local');
   const machineSelect = h('select', {}, ...machines.map((t, i) => h('option', { value: String(i), selected: status.machine?.name === t.name }, `${t.type === 'local' ? 'This computer' : t.name}${t.state ? ` (${t.state})` : ''}`)));
   const user = h('input', { type: 'text', placeholder: 'user (only if none is saved)', autocomplete: 'off' });
@@ -118,9 +113,9 @@ async function main() {
       h('p', { class: 'hint' }, 'The ABBYY FineReader Engine is not part of this repository. Use the local copy kept in the folder vendor-abbyy (ignored by git), or the engine ELO installed on a machine.'),
       h('p', {}, h('label', { style: INLINE }, engineChoice, ' Local copy (vendor-abbyy): '), copy.available ? h('span', { class: 'ok' }, 'found') : h('span', { class: 'warn' }, copy.reason)),
       h('p', {}, h('label', { style: INLINE }, machineChoice, ' A machine with ELO installed: ')),
-      h('div', { class: 'row' }, machineSelect, h('button', { onclick: () => checkMachine() }, 'Check this machine'),
+      status.unavailable ? h('p', { class: 'warn' }, status.unavailable) : h('div', { class: 'row' }, machineSelect, h('button', { onclick: () => checkMachine() }, 'Check this machine'),
         h('details', {}, h('summary', {}, 'Credentials'), user, password)),
-      targets.hyperVError ? h('p', { class: 'hint' }, `Hyper-V: ${targets.hyperVError}`) : null,
+      !status.unavailable && targets.hyperVError ? h('p', { class: 'hint' }, `Hyper-V: ${targets.hyperVError}`) : null,
       machineOut),
     h('section', { class: 'card' },
       h('h2', {}, '2. Documents'),

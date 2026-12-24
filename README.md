@@ -1,5 +1,7 @@
 # DocXtractor Lab
 
+**Try it online (no install, no backend):** <https://patchamama.github.io/docxtractor-lab/> — the page talks straight to your ELO Indexserver. What runs there and what needs the local backend: [Static build on GitHub Pages](#static-build-on-github-pages).
+
 **English** | [Español](README.es.md) | [Deutsch](README.de.md)
 
 ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A522.5-339933?logo=nodedotjs&logoColor=white)
@@ -19,6 +21,24 @@
 A local test bench for **ELO DocXtractor 6** and the **ELO Textreader**. Send invoices through the same channels the real system uses, watch every step, and compare what comes back with what the invoice really says.
 
 > **Use it against test systems only.** The app can write to a VM and to an ELO repository, and can replace the product license.
+
+## Run it in Docker (macOS, Linux, Windows)
+
+No DocXtractor or Windows is needed: DocXtractor is simulated next to a real SQL Server and, if you give one, a real ELO.
+
+```sh
+MSSQL_ACCEPT_EULA=Y docker compose up -d --build   # then open http://localhost:5200
+```
+
+- `MSSQL_ACCEPT_EULA=Y` accepts the Microsoft SQL Server EULA (Developer edition, not for production). The image is amd64: on Apple Silicon enable Rosetta in Docker Desktop.
+- `ELO_IX_URL`, `ELO_USER`, `ELO_PASSWORD` connect an existing ELO; `ELO_PUBLIC_URL` adds the links to its web applications.
+- The DocXtractor folder (`/app/runtime/docxtractor`, a volume) has the Exchange folder of every subsystem.
+- An ELO without DocXtractor: the lab adds the DocXtractor fields to the invoice form `Beleg` (it creates the form if missing) and answers the documents it sends itself (`DX_STATUS = Start`). Use a test repository.
+- The demo databases are created on first use. Their names and main tables follow DocXtractor; the columns are a reconstruction, not the schema of the product.
+- Works: Connection, Exchange folder, ELO, Textreader, Test invoices, Viewer, Simulator, Watcher, Compare, Learning, Database, Logs. Not available without a Windows DocXtractor: license installation, service restarts, Hyper-V and the ABBYY engine.
+
+- **Models**: the Simulator tab loads the models of the chosen provider. Ollama is preset to this computer (`http://host.docker.internal:11434` in Docker), and models that read images are marked for OCR; OpenAI and Anthropic list theirs with the API key.
+- **Status panel**: the header shows whether the real DocXtractor is detected and whether the simulator runs. A container cannot see a native DocXtractor.
 
 ## Contents
 
@@ -161,6 +181,46 @@ The Exchange channel only works if the subsystem has it:
 The immediate `lab_analysis_*.json` result needs a small custom hook on the subsystem. It is **not installed by this app**. Without it, results arrive only through `export.xml` (after verification) or ELO. See section 12 of the [full documentation](docs/docxtractor.en.md).
 
 > **Warning:** if the subsystem also uses ELO Flows, check scripts that assume every stack has `$ArchivId`. In our tests this caused an importer restart loop until it was guarded (section 20).
+
+## Static build on GitHub Pages
+
+Every push to `main` publishes the frontend to <https://patchamama.github.io/docxtractor-lab/> (`.github/workflows/pages.yml`). The same output is built locally with `npm run build:static`, which writes `_site/` (git-ignored).
+
+That build has **no backend and no disk**. The page runs in the browser and talks straight to the ELO Indexserver typed in the *Direct connection* card; the URL, the user and the password stay in that browser (localStorage) and are sent only to that Indexserver, the same `POST /rest/IXServicePortIF/<operation>` calls the server makes.
+
+| Works without a backend | Needs one |
+|---|---|
+| Textreader: send a file or a sample invoice (archived in ELO, full text and preview waited for) | Previews and file reads from the server disk, logs, licences, learning files, tours and documentation |
+| Textreader: OCR with character positions, and the OCR language list | The simulator, the SQL Server, restarts, VM power and the ABBYY engine: local processes and state |
+| ELO / DATEV: send a PDF or TIFF through the IX importer, list objects by mask, read one object by id | The exchange-folder channel and the guided tour |
+| Workflows: the read-only scan of the repository (storage forms, workflow templates, ribbon buttons) | The Watcher: it watches a folder on the local machine |
+| Documentation: the guide and the workflow diagrams, shipped as markdown with the build | The Word/HTML/Markdown export and the painted reference invoices |
+| Exchange folder: the Standard XML Import request (stack id, file names, `import.xml`) built in the page | Writing that stack into the exchange folder, watching it and reading its logs |
+| Database: opens the web SQL client you configure (CloudBeaver, Adminer, ...) | Reading the tables here: a browser has no TCP sockets, and neither SQL Server nor PostgreSQL speaks HTTP |
+|  | The five painted reference invoices (`/api/ocr/samples`) and the Word/HTML/Markdown export |
+
+Everything else says so where its controls would be: *Not available in this build: it requires a backend or disk access (reason)*.
+
+Two conditions for the direct calls: the browser must reach the Indexserver, and the Indexserver must allow this origin (CORS). A lab behind the server's network, or without CORS, refuses the call and the page reports what the Indexserver answered.
+
+### The version in the header
+
+It is derived from git, never typed: the nearest tag names the release, the commits after it add `+N`, and the commit id goes in the tooltip (`git describe --tags --always`). Tag the release before the push that deploys it and the header shows the clean version; no file has to be edited and nothing can go stale. `npm run build:static` writes the same record to `version.json`.
+
+### Endpoints the static build calls
+
+The *Direct connection* card lists every endpoint the page uses, with its URL, what it is for and its status:
+
+| Endpoint | URL | How it is detected |
+|---|---|---|
+| ELO Indexserver (REST) | typed there: `http://host:9090/ix-Repository` | `processOcr {queryLanguages:{}}` |
+| Textreader | through the Indexserver | the same call: the Indexserver is what drives the Textreader |
+| Document manager (upload) | the URL `checkinDocBegin` returns | derived from the Indexserver URL |
+| Streams (text, preview, positions) | the URLs `checkoutDoc` and `processOcr` return | derived from the Indexserver URL |
+
+**Check endpoints** reports four states: *not configured*, *no answer* (network or CORS, with the browser's message), *the Indexserver answers, this one failed* (the OCR operation or permissions, with the Indexserver's message), and *answers* (with the latency and the OCR language count). The header of the page shows the same two verdicts in short form.
+
+Only the Indexserver URL can be typed, because it is the only endpoint this page talks to: the Textreader has no usable HTTP API of its own (see the FAQ) and the other two URLs are handed out by the Indexserver for each job.
 
 ## The app, tab by tab
 
@@ -406,6 +466,7 @@ The browser never receives a password from this file: the server applies it. **W
 | `npm run samples` | Write the five invoices and expected JSON to `samples/` |
 | `npm run suite -- docxtractor textreader elo` | Measure against the **running** app and real engines |
 | `npm run simulator` | Standalone simulator; Indexserver subset at `http://127.0.0.1:5300/ix-sim`. It does not load `.env`: set variables in the shell |
+| `npm run build:static` | Assemble `_site/`, the static build published on GitHub Pages (no backend, no data) |
 
 ## Safety
 
@@ -656,6 +717,10 @@ curl -s -u "$AUTH" "$IX/rest/$U" -o positions.xml   # UTF-16 XML; the stream can
 Every command was run against ELO; the Textreader tab shows the same block.
 
 **Direct conversion with ABBYY FineReader (Word, HTML, RTF, Excel, ODT, text).** The Textreader tab has a card *Direct conversion with ABBYY FineReader*: choose a PDF or an image, the language and the formats, and the lab starts the **ABBYY FineReader Engine that ELO installed for its Textreader, on the machine chosen in the Connection tab**. A small Java program (`scripts/abbyy/Convert.java`), sent by the action `ps/actions/abbyy-convert.ps1`, starts the engine in place with ELO's own licence class, converts, returns the files and removes its temporary folders. **The engine and the licence are not part of this repository** (they are third-party software and an ELO OEM licence, and the repository is published): they are read where ELO put them (`C:\ELO\...`). It needs a machine with ELO and its Textreader installed (not the simulator). **Tested** on the test VM: a one-page invoice gave DOCX, HTML, RTF and TXT in about 60 s (40 s of them loading the engine), and a 12-line invoice a DOCX with one table of 18 rows. This is the real ABBYY result, more faithful than the lab's own reconstruction (*Convert to Word, HTML and Markdown*), which works on any machine and needs no licence.
+
+The card in the Textreader tab offers the same engines and formats as `/finereader.html`: the local copy in `vendor-abbyy` (chosen first if it is there) or the engine of the ELO machine, and Markdown too. **Tested** with the local copy: a three-page English PDF (23 s, all pages, one rule between pages in the Markdown) and a scanned German PDF without a text layer (8 s).
+
+**Which subsystems can I send to in the Exchange folder tab?** The list is read from the selected machine. A subsystem without the smartBlock `StdXmlImport` is shown but cannot be chosen, because its importer never reads the Exchange folder. If the machine does not answer, only `Invoice` and `Order` are offered: these two were tested; the others were **not tested**.
 
 **Try it on its own: `start_finereader.bat` / `start_finereader.sh`.** They start the lab (through `start.bat` / `start.sh`) and open `/finereader.html`: upload PDFs or images, choose the engine, tick Word, HTML and Markdown (and RTF, Excel, ODT, text) and download the results, with a preview of the Markdown and of the HTML. The engine is either **a local copy** in the folder `vendor-abbyy` or **a machine with ELO** (button *Check this machine*). `vendor-abbyy` is ignored by git and must never be committed: create it with `powershell -ExecutionPolicy Bypass -File scripts\abbyy\copy-engine.ps1 [-VmName 'Contelo 25']` (about 2 GB: the engine, ELO's OCR worker jars with the licence data, and ELO's Java, copied from an ELO machine). **Tested** with the copy on the PC that runs the lab: 12 to 30 s per PDF, with no VM running. Markdown is not an ABBYY format: it is written from ABBYY's XML export (lines and tables; **tested**: a 12-line invoice became a Markdown table; a table that starts with data gets an empty header row, and rows with merged cells fall back to lines of text). The local copy and Hyper-V need Windows; `start_finereader.sh` also starts the page elsewhere, but only a machine reachable from there can then be used (**not tested** on Linux or macOS).
 

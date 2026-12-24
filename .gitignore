@@ -5,3 +5,5 @@ runtime/
 
 # A local copy of the ABBYY FineReader Engine, its Java and ELO's licence jars (third-party software: never commit it)
 vendor-abbyy/
+# The GitHub Pages build, written by scripts/build-static.mjs
+_site/
