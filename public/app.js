@@ -752,7 +752,17 @@ async function simulatorTab(view) {
   };
   provider.addEventListener('change', hints);
   hints();
-  const save = () => api('/api/sim/config', { provider: provider.value, model: model.value, baseUrl: baseUrl.value, apiKey: apiKey.value, documentType: documentType.value });
+  const save = async () => {
+    const saved = await api('/api/sim/config', form());
+    // The key stays on the server; it is not kept in the page.
+    apiKey.value = '';
+    apiKey.placeholder = saved.keySet ? 'key configured' : 'API key';
+  };
+  const form = () => ({ provider: provider.value, model: model.value, baseUrl: baseUrl.value, apiKey: apiKey.value, documentType: documentType.value });
+  const testLlm = () => busy(note, async () => {
+    const answer = await api('/api/sim/test', form());
+    note.replaceChildren(h('p', { class: 'ok' }, `Connection works: ${answer.provider}, model ${answer.model}, ${answer.ms} ms. Choose Save to use it.`));
+  }, 'Testing the connection...');
   const file = h('input', { type: 'file', accept: '.pdf,.xml' });
   const result = h('div');
   const test = () => busy(result, async () => {
@@ -763,7 +773,7 @@ async function simulatorTab(view) {
     const json = JSON.stringify(data.analysis);
     const filled = Object.values(data.analysis.data.analyseresult.fields).filter((f) => f.value !== '');
     result.replaceChildren(
-      h('p', {}, `Provider ${data.provider}, ${data.documentType}, ${data.ms} ms, ${filled.length} fields filled.`),
+      h('p', {}, `Extracted by ${data.source.engine === 'llm' ? `LLM (${data.source.provider}, model ${data.source.model})` : 'rules (no AI)'}: ${data.documentType}, ${data.ms} ms, ${filled.length} fields filled.`),
       formatReport('What the provider returned', data.modelFormat), formatReport('Final DocXtractor-format result', data.resultFormat),
       table(['Field', 'Value'], filled.map((f) => [f.name, String(f.value)])),
       h('details', {}, h('summary', {}, 'Complete result JSON'), h('button', { onclick: () => download('simulated-result.json', pretty(json)) }, 'Download'), code(pretty(json), 'json')),
@@ -781,7 +791,8 @@ async function simulatorTab(view) {
     card('Simulator of DocXtractor and the Textreader',
       h('p', { class: 'hint' }, 'It implements the Exchange directory protocol and the part of the Indexserver REST API this app uses, and answers in the DocXtractor result format. With an LLM provider the whole document is sent to that provider: use test documents unless you are allowed to send real ones.'),
       h('div', { class: 'row' }, field('Provider', provider), field('Model', model), field('Base URL', baseUrl), field('API key (kept in server memory)', apiKey), field('Document type', documentType),
-        h('button', { onclick: () => busy(note, async () => { await save(); note.replaceChildren(h('p', { class: 'ok' }, 'Settings saved for this server session.')); }) }, 'Save')),
+        h('button', { onclick: () => busy(note, async () => { await save(); note.replaceChildren(h('p', { class: 'ok' }, 'Settings saved for this server session.')); }) }, 'Save'),
+        h('button', { onclick: testLlm }, 'Test connection')),
       h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => activate('simulator') }, 'Use the simulator as target'), h('button', { onclick: () => activate('real') }, 'Back to the real system')), note),
     card('Try an extraction', h('div', { class: 'row' }, file, h('button', { class: 'primary', onclick: test }, 'Extract')), result),
     card('Prompt sent to the LLM', h('button', { onclick: () => busy(prompt, async () => { const data = await api(`/api/sim/prompt?type=${documentType.value}`); prompt.replaceChildren(h('pre', {}, data.prompt)); }) }, 'Show prompt'), prompt));

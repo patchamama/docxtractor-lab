@@ -340,6 +340,10 @@ flowchart LR
 | `openai` | PDF or XML | Tested with mocked responses only |
 | `ollama` | Text or XML (local) | Tested with mocked responses only |
 
+**LLM credentials.** In the **Simulator** tab choose the provider and enter the model, the base URL (empty = the provider's default; `https`, or `http` on this machine) and the API key. **Test connection** sends a short request without any document and does not save; **Save** keeps the settings. The key stays in server memory until the server stops: it is never written to disk or returned to the browser, and a stored key is reused only for the same provider and base URL.
+
+A rejected key, an unreachable address or an unusable answer (no JSON, or none of the requested fields) is reported as an error; the simulator's entries on the Logs tab give the reason for failed imports. Each result says whether rules or the LLM produced it, also in the `alteredBy` value of every field (`Simulator (rules)` or `Simulator (LLM <provider> <model>)`).
+
 Contracts can be extracted with an LLM using a **simulator-only** schema (`CON_*`). The simulator does not imitate verification, learning, `export.xml`, image OCR, ELO Flows or `processOcr`.
 
 > With an external LLM provider **the whole document leaves your network**.

@@ -15,7 +15,7 @@ import { invoicePdf, expectedElo } from './lib/invoice.mjs';
 import { tourFile } from './lib/tour.mjs';
 import { loadHints, suggestFor, validBrowsePath, validVmName, buildLinks, checkLinks, usableAddress, uncFor } from './lib/connection.mjs';
 import { learningInvoice, learnFields, buildLearnXml, LEARN_VENDORS, LEARN_RECIPIENT } from './lib/learning.mjs';
-import { extract, buildPrompt, PROVIDERS, SCHEMAS } from './lib/extract.mjs';
+import { extract, testConnection, buildPrompt, PROVIDERS, SCHEMAS } from './lib/extract.mjs';
 import { createSimulatorBridge, createIxSimulator } from './lib/simulator.mjs';
 import { llmSettingsFromEnv } from './lib/config.mjs';
 import { createElo, sendViaIxImporter, readObject, findByMask, ocrLanguages, textreaderExtract } from './lib/elo.mjs';
@@ -132,7 +132,7 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
   async function startSimulator() {
     if (!simulator) {
       const settings = () => llm;
-      const ix = createIxSimulator({ settings });
+      const ix = createIxSimulator({ settings, onError: (message) => simulator?.bridge.report(message) });
       await new Promise((done) => ix.listen(0, '127.0.0.1', done));
       ix.unref();
       const url = `http://127.0.0.1:${ix.address().port}/ix-sim`;
@@ -519,6 +519,8 @@ export function createApp({ config = readConfig(), bridge = createBridge(config)
       if (body.documentType && SCHEMAS[body.documentType]) documentType = body.documentType;
       return publicLlm();
     },
+    // Tries the values in the form without saving them.
+    'POST /api/sim/test': async (body) => testConnection(mergeLlm(body)),
     'GET /api/sim/prompt': async (_, query) => ({ prompt: buildPrompt(SCHEMAS[query.get('type')] ? query.get('type') : 'invoice') }),
     'POST /api/sim/extract': async (body) => extract({ name: body.name, base64: body.base64 }, llm, { documentType }),
     'GET /api/doc': async (_, query) => {

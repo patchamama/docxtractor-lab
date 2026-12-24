@@ -340,6 +340,10 @@ flowchart LR
 | `openai` | PDF oder XML | Nur mit simulierten Antworten |
 | `ollama` | Text oder XML (lokal) | Nur mit simulierten Antworten |
 
+**LLM-Zugangsdaten.** Im Tab **Simulator** den Anbieter wählen und Modell, Basis-URL (leer = Standard des Anbieters; `https` oder `http` auf diesem Rechner) und API-Schlüssel eingeben. **Test connection** sendet eine kurze Anfrage ohne Dokument und speichert nichts; **Save** übernimmt die Einstellungen. Der Schlüssel bleibt bis zum Beenden des Servers im Arbeitsspeicher: Er wird nie auf die Platte geschrieben oder an den Browser zurückgegeben, und ein gespeicherter Schlüssel wird nur für denselben Anbieter und dieselbe Basis-URL wiederverwendet.
+
+Ein abgelehnter Schlüssel, eine nicht erreichbare Adresse oder eine unbrauchbare Antwort (kein JSON oder keines der verlangten Felder) wird als Fehler gemeldet; die Einträge des Simulators im Tab Logs nennen den Grund fehlgeschlagener Importe. Jedes Ergebnis sagt, ob Regeln oder das LLM es erzeugt haben, auch im Wert `alteredBy` jedes Feldes (`Simulator (rules)` oder `Simulator (LLM <Anbieter> <Modell>)`).
+
 Verträge lassen sich mit einem LLM nach einem Schema **nur des Simulators** (`CON_*`) extrahieren. Nicht nachgebildet werden Verifikation, Lernen, `export.xml`, Bild-OCR, ELO Flows und `processOcr`.
 
 > Bei einem externen LLM-Anbieter **verlässt das ganze Dokument das eigene Netz**.

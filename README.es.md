@@ -340,6 +340,10 @@ flowchart LR
 | `openai` | PDF o XML | Solo con respuestas simuladas |
 | `ollama` | Texto o XML (local) | Solo con respuestas simuladas |
 
+**Credenciales del LLM.** En la pestaña **Simulator** elige el proveedor e introduce el modelo, la URL base (vacía = la del proveedor; `https`, o `http` en este equipo) y la clave API. **Test connection** envía una petición corta sin ningún documento y no guarda; **Save** conserva los ajustes. La clave permanece en la memoria del servidor hasta que se detiene: nunca se escribe en disco ni se devuelve al navegador, y una clave guardada solo se reutiliza con el mismo proveedor y la misma URL base.
+
+Una clave rechazada, una dirección inaccesible o una respuesta inservible (sin JSON o sin ninguno de los campos pedidos) se muestra como error; las entradas del simulador en la pestaña Logs indican el motivo de las importaciones fallidas. Cada resultado dice si lo produjeron las reglas o el LLM, también en el valor `alteredBy` de cada campo (`Simulator (rules)` o `Simulator (LLM <proveedor> <modelo>)`).
+
 Con un LLM se pueden extraer contratos con un esquema **propio del simulador** (`CON_*`). El simulador no imita la verificación, el aprendizaje, `export.xml`, el OCR de imágenes, ELO Flows ni `processOcr`.
 
 > Con un proveedor LLM externo, **el documento completo sale de tu red**.
