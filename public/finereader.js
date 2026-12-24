@@ -1,6 +1,7 @@
 // The FineReader page: upload PDFs (or images) and download them as Word, HTML, Markdown and more, converted by the
 // ABBYY FineReader Engine, either from a local copy (vendor-abbyy) or from a machine with ELO installed.
 import { waiting } from './wait.js';
+import { DIRECT_FORMATS as FORMATS, mediaTypeOf } from './choices.js';
 import { createApi, isStaticMode, unavailableMessage } from './static-mode.js';
 
 // DOM helper: text children are always inserted as text, never as HTML.
@@ -17,15 +18,6 @@ function h(tag, props = {}, ...children) {
 // Same helper as the main page: with the backend it calls /api, without it the static module refuses with the reason.
 const api = createApi({ static: isStaticMode() });
 
-const FORMATS = [
-  ['docx', 'Word (.docx)', true, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-  ['html', 'HTML', true, 'text/html'],
-  ['md', 'Markdown (.md)', true, 'text/markdown'],
-  ['rtf', 'RTF', false, 'application/rtf'],
-  ['xlsx', 'Excel (.xlsx)', false, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
-  ['odt', 'OpenDocument (.odt)', false, 'application/vnd.oasis.opendocument.text'],
-  ['txt', 'Text (.txt)', false, 'text/plain'],
-];
 // The shared label style stacks a label above its field: radios and checkboxes sit beside their text.
 const INLINE = 'flex-direction:row;align-items:center;gap:6px';
 const LANGUAGES = ['German', 'English', 'French', 'Spanish', 'Italian'];
@@ -41,8 +33,7 @@ const bytesOf = (base64) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)
 const decodeUtf8 = (base64) => new TextDecoder('utf-8').decode(bytesOf(base64));
 
 function save(file, baseName) {
-  const type = FORMATS.find(([id]) => id === file.format)?.[3] ?? 'application/octet-stream';
-  const link = h('a', { href: URL.createObjectURL(new Blob([bytesOf(file.base64)], { type })), download: `${baseName}.${file.format}` });
+  const link = h('a', { href: URL.createObjectURL(new Blob([bytesOf(file.base64)], { type: mediaTypeOf(file.format) })), download: `${baseName}.${file.format}` });
   link.click();
   URL.revokeObjectURL(link.href);
 }

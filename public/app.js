@@ -8,6 +8,7 @@ import { waiting, formatElapsed, guardedRefresh } from './wait.js';
 import { colorLog } from './logview.js';
 import { openFileModal } from './filemodal.js';
 import { ocrOverlay } from './ocrview.js';
+import { DIRECT_FORMATS, exchangeSubsystems, mediaTypeOf } from './choices.js';
 import { pdfPageToPng } from './pdfimage.js';
 import { openPreviewModal } from './previewmodal.js';
 import { CURL_EXAMPLE } from './textreader-curl.js';
@@ -241,14 +242,28 @@ const EXCHANGE_STEPS = [['Stack folder', 'files + import.xml'], ['Trigger', 'sf_
 async function exchange(view) {
   if (STATIC_BUILD) return staticExchangeTab(view);
   const files = h('input', { type: 'file', multiple: true, accept: '.pdf,.tif,.tiff,.xml,.jpg,.png' });
-  const subsystem = select(['Invoice', 'Order'], 'Invoice');
+  const subsystem = h('select');
+  const subsystemNote = h('span', { class: 'hint' });
+  let offered = [];
+  const offer = (choices) => {
+    const chosen = subsystem.value;
+    offered = choices;
+    subsystem.replaceChildren(...choices.map((s) => h('option', { value: s.name, disabled: !s.usable }, s.label)));
+    subsystem.value = (choices.find((s) => s.name === chosen && s.usable) ?? choices.find((s) => s.usable) ?? choices[0]).name;
+  };
+  offer(exchangeSubsystems());
   const category = h('input', { value: 'Invoice', size: 14 });
   const mode = select(['one-per-file', 'batch'], 'one-per-file');
   const priority = h('input', { type: 'number', min: 1, max: 9, value: 5, style: 'width:70px' });
   const preview = h('div');
   const output = h('div');
   const folderMessage = h('span', { class: 'hint' });
-  subsystem.addEventListener('change', () => { category.value = subsystem.value; });
+  subsystem.addEventListener('change', () => { category.value = offered.find((s) => s.name === subsystem.value)?.category ?? subsystem.value; });
+  // The machine says which subsystems it has; this can take a moment, so the tab does not wait for it.
+  api('/api/status').then((s) => {
+    offer(exchangeSubsystems(s.subsystems));
+    subsystemNote.textContent = `Subsystems read from ${s.computer ?? 'the machine'}. Only Invoice and Order were tested with this lab.`;
+  }).catch(() => { subsystemNote.textContent = 'The machine did not answer: only the two tested subsystems are offered.'; });
   const request = async () => ({ files: await readFiles(files), subsystem: subsystem.value, category: category.value, mode: mode.value, priority: priority.value });
 
   const showPreview = () => busy(preview, async () => {
@@ -271,6 +286,7 @@ async function exchange(view) {
     h('div', { class: 'row' }, field('Invoices (one or many)', files), field('Subsystem', subsystem), field('Category', category), field('Stacking', mode), field('Priority', priority),
       h('button', { onclick: showPreview }, 'Review trigger and import.xml'), h('button', { class: 'primary', onclick: send }, 'Send to DocXtractor')),
     h('p', {}, h('button', { onclick: async () => { folderMessage.textContent = await openFolderOf({ kind: 'exchange', subsystem: subsystem.value }); } }, 'Open the Exchange folder of this subsystem'), ' ', folderMessage),
+    h('p', {}, subsystemNote),
     flow(EXCHANGE_STEPS, -1), preview), output);
 }
 
@@ -689,19 +705,19 @@ async function ocrTab(view) {
   // Direct conversion: the ABBYY FineReader Engine installed with ELO converts the document on that machine.
   const directFile = h('input', { type: 'file', accept: '.pdf,.tif,.tiff,.png,.jpg,.jpeg,.bmp' });
   const directLanguage = h('select', {}, ...['German', 'English', 'French', 'Spanish', 'Italian'].map((l) => h('option', { value: l }, l)));
-  const DIRECT_FORMATS = [['docx', 'Word (.docx)'], ['html', 'HTML'], ['rtf', 'RTF'], ['xlsx', 'Excel (.xlsx)'], ['odt', 'OpenDocument (.odt)'], ['txt', 'Text (.txt)']];
-  const directChoices = DIRECT_FORMATS.map(([value, label]) => ({ value, box: h('input', { type: 'checkbox', checked: ['docx', 'html', 'txt'].includes(value) }), label }));
+  const directChoices = DIRECT_FORMATS.map(([value, label, on]) => ({ value, box: h('input', { type: 'checkbox', checked: on }), label }));
+  const engine = await api('/api/finereader/status').catch(() => ({ localCopy: { available: false } }));
+  const directEngine = h('select', {}, h('option', { value: 'machine', disabled: Boolean(engine.unavailable) }, 'Engine of the ELO machine'), h('option', { value: 'copy', disabled: !engine.localCopy.available, selected: engine.localCopy.available }, 'Local copy (vendor-abbyy)'));
   const directOut = h('div');
-  const MIME = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', html: 'text/html', rtf: 'application/rtf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', odt: 'application/vnd.oasis.opendocument.text', txt: 'text/plain' };
   const convertDirect = async () => {
     const [upload] = await readFiles(directFile);
     const formats = directChoices.filter((c) => c.box.checked).map((c) => c.value);
     if (!upload || !formats.length) { directOut.replaceChildren(h('p', { class: 'warn' }, 'Choose a file and at least one format.')); return; }
     await busy(directOut, async () => {
-      const result = await api('/api/ocr/direct', { ...upload, language: directLanguage.value, formats });
+      const result = await api('/api/ocr/direct', { ...upload, engine: directEngine.value, language: directLanguage.value, formats });
       const base = upload.name.replace(/\.[^.]+$/, '');
       const save = (file) => {
-        const link = h('a', { href: URL.createObjectURL(new Blob([Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0))], { type: MIME[file.format] })), download: `${base}.${file.format}` });
+        const link = h('a', { href: URL.createObjectURL(new Blob([Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0))], { type: mediaTypeOf(file.format) })), download: `${base}.${file.format}` });
         link.click();
         URL.revokeObjectURL(link.href);
       };
@@ -709,7 +725,7 @@ async function ocrTab(view) {
         h('p', { class: result.files.length === formats.length ? 'ok' : 'warn' }, `${result.files.length} of ${formats.length} formats converted in ${result.seconds} s by the ABBYY engine.`),
         h('div', { class: 'row' }, result.files.map((file) => h('button', { class: 'primary', onclick: () => save(file) }, `Download ${file.format.toUpperCase()} (${file.size} bytes)`))),
         h('pre', {}, result.log.join('\n')));
-    }, 'Starting the ABBYY engine on the machine and converting (about 40-60 s)...');
+    }, 'Starting the ABBYY engine and converting (about 10-60 s)...');
   };
 
   // Restart: bound to the machine shown now, so that a later change of machine cannot restart another one.
@@ -762,8 +778,8 @@ async function ocrTab(view) {
     convertProgress, convertOut,
     positionsOut),
   card('Direct conversion with ABBYY FineReader',
-    h('p', { class: 'hint' }, 'Uses the ABBYY FineReader Engine that ELO installed for its Textreader, on the machine chosen in the Connection tab, with ELO\'s own licence: nothing of the engine or the licence is copied. It returns the real ABBYY result in the formats you tick, more faithful than the reconstruction above. It needs a machine with ELO installed (not the simulator) and takes about a minute.'),
-    h('div', { class: 'row' }, directFile, directLanguage),
+    h('p', { class: 'hint' }, 'Uses the ABBYY FineReader Engine that ELO installed for its Textreader, on the machine chosen in the Connection tab, or the local copy in the git-ignored folder vendor-abbyy if there is one. It returns the real ABBYY result in the formats you tick, more faithful than the reconstruction above. Markdown is not an ABBYY format: it is written from its XML. Without a local copy it needs a machine with ELO installed (not the simulator).'),
+    h('div', { class: 'row' }, directFile, directLanguage, directEngine),
     h('div', { class: 'row' }, directChoices.map((c) => h('label', {}, c.box, ` ${c.label}  `)), h('button', { class: 'primary', onclick: () => convertDirect() }, 'Convert with ABBYY')),
     directOut),
   card('Restart',

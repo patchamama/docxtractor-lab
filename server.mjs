@@ -46,6 +46,7 @@ const STATIC = {
   '/ocrview.js': ['public/ocrview.js', 'text/javascript'],
   '/finereader.html': ['public/finereader.html', 'text/html'],
   '/finereader.js': ['public/finereader.js', 'text/javascript'],
+  '/choices.js': ['public/choices.js', 'text/javascript'],
   '/previewmodal.js': ['public/previewmodal.js', 'text/javascript'],
   '/textreader-curl.js': ['public/textreader-curl.js', 'text/javascript'],
   '/pdfimage.js': ['public/pdfimage.js', 'text/javascript'],
